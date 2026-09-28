@@ -1,0 +1,453 @@
+<UserControl x:Class="DesktopBox.Controls.BoxControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctl="clr-namespace:DesktopBox.Controls"
+             xmlns:m="clr-namespace:DesktopBox.Models"
+             AllowDrop="True"
+             Drop="OnDrop"
+             DragOver="OnDragOver"
+             LostMouseCapture="OnLostMouseCapture"
+             MouseEnter="OnBoxMouseEnter"
+             MouseLeave="OnBoxMouseLeave"
+             UseLayoutRounding="True"
+             SnapsToDevicePixels="True"
+             ContextMenuOpening="OnContextMenuOpening">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVis"/>
+        <ctl:EnumEqualityToBoolConverter x:Key="ModeEqual"/>
+        <ctl:BoolToEyeStrokeConverter x:Key="BoolToEyeBrush"/>
+        <ctl:BoolToEyeFillConverter x:Key="BoolToEyeFill"/>
+    </UserControl.Resources>
+    <Border x:Name="Card"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            SizeChanged="OnCardSizeChanged"
+            Margin="0"
+            CornerRadius="14"
+            Background="#FF27313D"
+            BorderBrush="Transparent"
+            BorderThickness="0"
+            ClipToBounds="True">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- 可靠的桌面亚克力：BoxWindow 提供盒子背后的桌面快照，
+                 扩展到边缘之外后做高斯模糊，再叠加冷灰半透明色。 -->
+            <Image x:Name="AcrylicBackdropA"
+                   Grid.Row="0" Grid.RowSpan="3"
+                   Stretch="Fill"
+                   Opacity="1"
+                   IsHitTestVisible="False"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
+            <Image x:Name="AcrylicBackdropB"
+                   Grid.Row="0" Grid.RowSpan="3"
+                   Stretch="Fill"
+                   Opacity="0"
+                   IsHitTestVisible="False"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
+            <Border x:Name="BackdropTint" Grid.Row="0" Grid.RowSpan="3"
+                    Background="#9927313D"
+                    IsHitTestVisible="False"/>
+
+            <!-- 桌面实时交互层：镜像亚克力后方的 Explorer 框选矩形。
+                 它位于背景色之上、盒子内容之下，因此看起来像透过磨砂玻璃看到。 -->
+            <Canvas x:Name="DesktopInteractionLayer"
+                    Grid.Row="0" Grid.RowSpan="3"
+                    ClipToBounds="True"
+                    IsHitTestVisible="False">
+                <Rectangle x:Name="DesktopMarquee"
+                           Visibility="Collapsed"
+                           Fill="#2659C7FF"
+                           Stroke="#E659C7FF"
+                           StrokeThickness="1.25"
+                           SnapsToDevicePixels="True"/>
+            </Canvas>
+
+            <!-- 标题栏:鼠标按下可拖动整个盒子 -->
+            <Border x:Name="HeaderBar" Grid.Row="0" Background="#38FFFFFF"
+                    Padding="14,10"
+                    MouseLeftButtonDown="OnHeaderDown"
+                    MouseMove="OnHeaderMove"
+                    MouseLeftButtonUp="OnHeaderUp">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Ellipse Grid.Column="0" Width="9" Height="9" Fill="{DynamicResource FluentAccentBrush}" Margin="0,0,9,0"/>
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding Header}"
+                               FontWeight="SemiBold"
+                               FontSize="13"
+                               Foreground="{DynamicResource FluentTextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                        <!-- 收起/展开：图标随状态切换，尺寸变化由代码平滑动画。 -->
+                        <Button x:Name="ToggleCollapseBtn"
+                                Click="OnToggleCollapse"
+                                ToolTip="{DynamicResource tip.toggleCollapse}"
+                                Width="24" Height="24" Margin="6,0,0,0" Padding="0"
+                                Background="#14FFFFFF" BorderBrush="#24FFFFFF" Cursor="Hand">
+                            <Path Width="14" Height="14" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Stroke="{DynamicResource FluentTextSecondaryBrush}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                <Path.Style>
+                                    <Style TargetType="Path">
+                                        <Setter Property="Data" Value="M2,10 L7,5 L12,10"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                                                <Setter Property="Data" Value="M2,5 L7,10 L12,5"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Path.Style>
+                            </Path>
+                        </Button>
+
+                        <!-- 显示/隐藏桌面图标快捷按钮:眼睛图标,显示=亮色实心,隐藏=暗色空心 -->
+                        <Button x:Name="ToggleIconsBtn"
+                                Click="OnToggleDesktopIcons"
+                                ToolTip="{DynamicResource tip.toggleIcons}"
+                                Width="24" Height="24" Margin="6,0,0,0" Padding="0"
+                                Background="#14FFFFFF"
+                                BorderBrush="#24FFFFFF"
+                                Cursor="Hand"
+                                Tag="{Binding MainVm.DesktopIconsVisible, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                            <Path Width="16" Height="16" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  StrokeThickness="1.6"
+                                  Stroke="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Tag, Converter={StaticResource BoolToEyeBrush}}"
+                                  Fill="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Tag, Converter={StaticResource BoolToEyeFill}}"
+                                  Data="M12,5C5,5 1,12 1,12C1,12 5,19 12,19C19,19 23,12 23,12C23,12 19,5 12,5 Z M12,9A3,3 0 1,0 12,15A3,3 0 1,0 12,9 Z"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- 标签行(仅标签模式可见) -->
+            <Grid x:Name="TabStrip" Grid.Row="1" Background="#1AFFFFFF">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsTabbed}" Value="True"/>
+                                    <Condition Binding="{Binding IsCollapsed}" Value="False"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ListBox x:Name="TabList" Grid.Column="0"
+                         ItemsSource="{Binding Tabs}"
+                         SelectedItem="{Binding SelectedTab, Mode=TwoWay}"
+                         SelectionChanged="OnTabSelectionChanged"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Focusable="False"
+                         AllowDrop="True"
+                         PreviewMouseLeftButtonDown="OnTabListMouseDown"
+                         PreviewMouseMove="OnTabListMouseMove"
+                         DragOver="OnTabListDragOver"
+                         Drop="OnTabListDrop"
+                         ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="10,4"/>
+                            <Setter Property="Margin" Value="2,3"/>
+                            <Setter Property="Foreground" Value="{DynamicResource FluentTextSecondaryBrush}"/>
+                            <Setter Property="FontSize" Value="12"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Bd" CornerRadius="6" Padding="{TemplateBinding Padding}" Background="Transparent">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#3D60CDFF"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource FluentTextPrimaryBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#1FFFFFFF"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Header}"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <Button Grid.Column="1" Content="+"
+                        Width="24" Height="22" Margin="2,3,8,3"
+                        FontSize="16" Padding="0"
+                        Click="OnAddTab" ToolTip="{DynamicResource tip.newTab}"/>
+            </Grid>
+
+            <!-- 条目列表(当前标签 / Items):按 ViewMode 切换布局 -->
+            <ScrollViewer x:Name="ItemsScroll"
+                          Grid.Row="2"
+                          CacheMode="BitmapCache"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Background="Transparent"
+                          PreviewMouseLeftButtonDown="OnItemsAreaMouseDown"
+                          PreviewMouseMove="OnItemsAreaMouseMove"
+                          PreviewMouseLeftButtonUp="OnItemsAreaMouseUp"
+                          LostMouseCapture="OnItemsAreaLostMouseCapture"
+                          Padding="4">
+                <ScrollViewer.Style>
+                    <Style TargetType="ScrollViewer">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ScrollViewer.Style>
+                <Grid x:Name="ItemsViewport"
+                      Width="{Binding ElementName=ItemsScroll, Path=ViewportWidth}"
+                      MinHeight="{Binding ElementName=ItemsScroll, Path=ViewportHeight}"
+                      Background="Transparent">
+                    <!-- 单一条目容器：切换视图时只替换布局和磁贴模板，避免六套视觉树常驻内存。 -->
+                    <ItemsControl x:Name="ItemsHost" ItemsSource="{Binding DisplayItems}">
+                        <ItemsControl.Style>
+                            <Style TargetType="ItemsControl">
+                                <!-- 默认：大图标 -->
+                                <Setter Property="ItemsPanel">
+                                    <Setter.Value>
+                                        <ItemsPanelTemplate><WrapPanel ItemWidth="100" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Orientation="Horizontal"/></ItemsPanelTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter Property="ItemTemplate">
+                                    <Setter.Value><DataTemplate><ctl:ItemTile IconSize="Large"/></DataTemplate></Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ViewMode}" Value="{x:Static m:ViewMode.Medium}">
+                                        <Setter Property="ItemsPanel">
+                                            <Setter.Value><ItemsPanelTemplate><WrapPanel ItemWidth="84" Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Orientation="Horizontal"/></ItemsPanelTemplate></Setter.Value>
+                                        </Setter>
+                                        <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><ctl:ItemTile IconSize="Medium"/></DataTemplate></Setter.Value></Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ViewMode}" Value="{x:Static m:ViewMode.Small}">
+                                        <Setter Property="ItemsPanel">
+                                            <Setter.Value><ItemsPanelTemplate><WrapPanel Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Orientation="Horizontal"/></ItemsPanelTemplate></Setter.Value>
+                                        </Setter>
+                                        <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><ctl:ItemTile IconSize="Small"/></DataTemplate></Setter.Value></Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ViewMode}" Value="{x:Static m:ViewMode.List}">
+                                        <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel Orientation="Vertical"/></ItemsPanelTemplate></Setter.Value></Setter>
+                                        <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><ctl:ItemTile IconSize="Small"/></DataTemplate></Setter.Value></Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ViewMode}" Value="{x:Static m:ViewMode.Detail}">
+                                        <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel Orientation="Vertical"/></ItemsPanelTemplate></Setter.Value></Setter>
+                                        <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><ctl:ItemTile IconSize="Detail"/></DataTemplate></Setter.Value></Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ViewMode}" Value="{x:Static m:ViewMode.Tile}">
+                                        <Setter Property="ItemsPanel">
+                                            <Setter.Value><ItemsPanelTemplate><WrapPanel Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Orientation="Horizontal"/></ItemsPanelTemplate></Setter.Value>
+                                        </Setter>
+                                        <Setter Property="ItemTemplate"><Setter.Value><DataTemplate><ctl:ItemTile IconSize="Tile"/></DataTemplate></Setter.Value></Setter>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ItemsControl.Style>
+                    </ItemsControl>
+
+                    <!-- 资源管理器式框选层：只显示选择矩形，不拦截磁贴或滚动输入。 -->
+                    <Canvas Panel.ZIndex="50" IsHitTestVisible="False" ClipToBounds="True">
+                        <Rectangle x:Name="MarqueeSelection"
+                                   Visibility="Collapsed"
+                                   Fill="#3560CDFF"
+                                   Stroke="#CC60CDFF"
+                                   StrokeThickness="1"
+                                   SnapsToDevicePixels="True"/>
+                    </Canvas>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- 八方向缩放手柄:覆盖卡片边缘。中间透明区域 hit-test 穿透到下层,不影响交互。 -->
+            <Grid x:Name="ResizeLayer" Grid.Row="0" Grid.RowSpan="3" Margin="0">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCollapsed}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.Resources>
+                    <Style TargetType="Thumb">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Rectangle Fill="Transparent"/>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Grid.Resources>
+                <Border HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Width="18"
+                        Height="18"
+                        Margin="0,0,5,5"
+                        IsHitTestVisible="False"
+                        Opacity="0.55">
+                    <Canvas>
+                        <Line X1="14" Y1="4" X2="4" Y2="14" Stroke="#CCFFFFFF" StrokeThickness="1"/>
+                        <Line X1="14" Y1="9" X2="9" Y2="14" Stroke="#CCFFFFFF" StrokeThickness="1"/>
+                    </Canvas>
+                </Border>
+                <Thumb Tag="N"  HorizontalAlignment="Stretch" VerticalAlignment="Top"    Height="10" Margin="0,0,44,0" Cursor="SizeNS"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="S"  HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Height="18" Margin="12,0,12,4" Cursor="SizeNS"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="W"  VerticalAlignment="Stretch"   HorizontalAlignment="Left"  Width="10" Cursor="SizeWE"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="E"  VerticalAlignment="Stretch"   HorizontalAlignment="Right" Width="18" Margin="0,36,4,12" Cursor="SizeWE"   IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="NW" HorizontalAlignment="Left"  VerticalAlignment="Top"    Width="24" Height="24" Cursor="SizeNWSE" IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="SW" HorizontalAlignment="Left"  VerticalAlignment="Bottom" Width="24" Height="24" Cursor="SizeNESW" IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="NE" HorizontalAlignment="Right" VerticalAlignment="Top"    Width="12" Height="28" Margin="0,4,0,0" Cursor="SizeNESW" IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+                <Thumb Tag="SE" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="28" Height="28" Margin="0,0,4,4" Cursor="SizeNWSE" IsHitTestVisible="True" DragStarted="OnResizeStarted" DragDelta="OnResize" DragCompleted="OnResizeCompleted"/>
+            </Grid>
+
+            <!-- 最后绘制的独立描边，始终覆盖标题、内容和亚克力层，避免四边被内部 UI 遮住。 -->
+            <Path x:Name="OutlinePath" Grid.Row="0" Grid.RowSpan="3"
+                  Panel.ZIndex="100"
+                  Stroke="#82FFFFFF"
+                  StrokeThickness="1"
+                  Stretch="None"
+                  SnapsToDevicePixels="True"
+                  IsHitTestVisible="False"/>
+        </Grid>
+    </Border>
+
+    <UserControl.ContextMenu>
+        <!-- ContextMenu 不在视觉树中,需显式绑定到 PlacementTarget(本控件)的 DataContext。
+             Header 用 DynamicResource,语言切换时自动刷新。 -->
+        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="{DynamicResource menu.view}">
+                <MenuItem Header="{DynamicResource view.large}" Click="OnViewLarge" IsCheckable="True"
+                          IsChecked="{Binding ViewMode, Converter={StaticResource ModeEqual}, ConverterParameter={x:Static m:ViewMode.Large}, Mode=OneWay}"/>
+                <MenuItem Header="{DynamicResource view.medium}" Click="OnViewMedium" IsCheckable="True"
+                          IsChecked="{Binding ViewMode, Converter={StaticResource ModeEqual}, ConverterParameter={x:Static m:ViewMode.Medium}, Mode=OneWay}"/>
+                <MenuItem Header="{DynamicResource view.small}" Click="OnViewSmall" IsCheckable="True"
+                          IsChecked="{Binding ViewMode, Converter={StaticResource ModeEqual}, ConverterParameter={x:Static m:ViewMode.Small}, Mode=OneWay}"/>
+                <MenuItem Header="{DynamicResource view.list}" Click="OnViewList" IsCheckable="True"
+                          IsChecked="{Binding ViewMode, Converter={StaticResource ModeEqual}, ConverterParameter={x:Static m:ViewMode.List}, Mode=OneWay}"/>
+                <MenuItem Header="{DynamicResource view.detail}" Click="OnViewDetail" IsCheckable="True"
+                          IsChecked="{Binding ViewMode, Converter={StaticResource ModeEqual}, ConverterParameter={x:Static m:ViewMode.Detail}, Mode=OneWay}"/>
+                <MenuItem Header="{DynamicResource view.tile}" Click="OnViewTile" IsCheckable="True"
+                          IsChecked="{Binding ViewMode, Converter={StaticResource ModeEqual}, ConverterParameter={x:Static m:ViewMode.Tile}, Mode=OneWay}"/>
+            </MenuItem>
+            <MenuItem Header="{DynamicResource box.menu.rename}" Click="OnRename"/>
+            <MenuItem Header="{DynamicResource box.menu.removeSelected}" Click="OnRemoveSelected"/>
+            <MenuItem Header="{DynamicResource box.menu.refreshItems}" Click="OnRefreshItems"/>
+            <MenuItem Header="{DynamicResource box.menu.clear}" Click="OnClear"/>
+            <Separator/>
+            <!-- 仅标签模式 -->
+            <MenuItem Header="{DynamicResource box.menu.newTab}" Click="OnAddTab">
+                <MenuItem.Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTabbed}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </MenuItem.Style>
+            </MenuItem>
+            <MenuItem Header="{DynamicResource box.menu.renameTab}" Click="OnRenameTab">
+                <MenuItem.Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTabbed}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </MenuItem.Style>
+            </MenuItem>
+            <MenuItem Header="{DynamicResource box.menu.deleteTab}" Click="OnDeleteTab">
+                <MenuItem.Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTabbed}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </MenuItem.Style>
+            </MenuItem>
+            <!-- 仅普通模式 -->
+            <MenuItem Header="{DynamicResource box.menu.toTabbed}" Click="OnConvertToTabbed">
+                <MenuItem.Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTabbed}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </MenuItem.Style>
+            </MenuItem>
+            <!-- 仅标签模式 -->
+            <MenuItem Header="{DynamicResource box.menu.mergeIn}" Click="OnMergeIn">
+                <MenuItem.Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTabbed}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </MenuItem.Style>
+            </MenuItem>
+            <MenuItem Header="{DynamicResource box.menu.split}" Click="OnSplit">
+                <MenuItem.Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTabbed}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </MenuItem.Style>
+            </MenuItem>
+            <Separator/>
+            <MenuItem Header="{DynamicResource box.menu.delete}" Click="OnDelete"/>
+        </ContextMenu>
+    </UserControl.ContextMenu>
+</UserControl>

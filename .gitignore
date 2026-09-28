@@ -1,0 +1,62 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+## 构建产物(不入库,避免仓库膨胀)
+publish/
+publish-fixed/
+publish-test/
+publish-test-latest/
+publish-acrylic*/
+publish-*/
+release/
+
+## 项目内 SDK / NuGet 工具链
+.dotnet/
+.dotnet-home/
+.nuget-packages/
+.appdata/
+dotnet-install.ps1
+dotnet-sdk-*.zip
+v*-desktop-check.png
+
+## 本地协作/调试状态
+.omx/
+omx_wiki/
+
+## 私有仓库调试阶段不上传原仓库的 CI 工作流
+.github/workflows/
+
+## C++ 编译中间产物
+*.obj
+*.pdb
+
+## Rust 原生版本本地工具链 / 编译产物
+.toolchains/
+native/**/target/
+native/**/runtime-*/
+
+## 本机安装器工具（源码仓库无需携带编译器）
+tools/innosetup/
+installer/innosetup-*.exe
+
+## 仅用于离线安装开发环境的大体积缓存
+installer/cache/*.exe
+
+## 本地数据
+*.local.json
+
+## 运行时生成的配置/缓存/日志(随 exe 走,不入库)
+logs/
+icons/
+boxes.json
+organize.json
+*.json.bak
+*.log
+
+## 编辑器/系统杂项
+Thumbs.db
+.DS_Store

@@ -1,0 +1,92 @@
+<UserControl x:Class="DesktopBox.Controls.ItemTile"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:m="clr-namespace:DesktopBox.Models"
+             MouseDoubleClick="OnDoubleClick"
+             PreviewMouseRightButtonUp="OnPreviewMouseRightButtonUp"
+             ToolTip="{Binding TargetPath}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVis"/>
+    </UserControl.Resources>
+
+    <!-- 统一 Grid 容器:行列定义由 ApplyLayout 按 TileSize 动态切换。
+         横向模式用列定义做表格对齐(图标 | 名称* | 修改时间 | 大小),名称用 * 列填满可用空间,
+         不再靠固定 MaxWidth 截断——有空间就显示全名,真正放不下才 TextTrimming 省略。
+         详细信息模式的修改时间/大小用固定列宽,保证每行对齐。
+         Root 背景/边框绑定 IsSelected:选中时半透明蓝色高亮(资源管理器风格)。 -->
+    <Border x:Name="Root"
+            Margin="2"
+            Padding="5"
+            CornerRadius="7">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderBrush" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="1.5"/>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                        <Setter Property="Background" Value="#4D60CDFF"/>
+                        <Setter Property="BorderBrush" Value="#CC8BDAFF"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <Grid x:Name="LayoutGrid">
+            <!-- 图标区 -->
+            <Grid x:Name="IconBox" Width="44" Height="44" HorizontalAlignment="Center">
+                <Border x:Name="Fallback" CornerRadius="10">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IconCachePath}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IconCachePath}" Value="">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock x:Name="FallbackText"
+                               Foreground="White" FontSize="22" FontWeight="Bold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <Image x:Name="Img" Width="40" Height="40"
+                       Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                       Source="{Binding IconCachePath}">
+                    <Image.Style>
+                        <Style TargetType="Image">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IconCachePath}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IconCachePath}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Image.Style>
+                </Image>
+            </Grid>
+            <!-- 名称 -->
+            <TextBlock x:Name="NameText" Text="{Binding DisplayName}"
+                       Foreground="{DynamicResource FluentTextPrimaryBrush}" FontSize="11"
+                       LineStackingStrategy="BlockLineHeight" LineHeight="16"
+                       Padding="0,0,0,2"
+                       TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                       TextWrapping="NoWrap" Margin="0,3,0,0"/>
+            <!-- 修改时间(详细信息/平铺可见) -->
+            <TextBlock x:Name="ModifiedText" Text="{Binding ModifiedText}"
+                       Foreground="{DynamicResource FluentTextSecondaryBrush}" FontSize="9"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                       Visibility="Collapsed"/>
+            <!-- 大小(详细信息/平铺可见) -->
+            <TextBlock x:Name="SizeText" Text="{Binding SizeText}"
+                       Foreground="{DynamicResource FluentTextSecondaryBrush}" FontSize="9"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                       Visibility="Collapsed"/>
+        </Grid>
+    </Border>
+</UserControl>

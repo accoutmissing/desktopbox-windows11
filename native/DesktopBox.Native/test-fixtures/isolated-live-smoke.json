@@ -1,0 +1,13 @@
+{
+  "boxes": [
+    { "id": "live-smoke-top", "name": "实时测试 A", "x": 120, "y": 120, "width": 420, "height": 320, "expandedHeight": 320, "items": [], "tabs": [] },
+    { "id": "live-smoke-bottom", "name": "实时测试 B", "x": 120, "y": 452, "width": 420, "height": 260, "expandedHeight": 260, "items": [], "tabs": [] }
+  ],
+  "settings": {
+    "useAcrylicStyle": true,
+    "enableBoxSnap": true,
+    "enableResizeFollow": true,
+    "enableLiveAcrylicInteraction": true,
+    "acrylicBlurRadius": 24
+  }
+}

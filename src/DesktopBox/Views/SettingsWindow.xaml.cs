@@ -1,0 +1,34 @@
+using System.Windows;
+using System.ComponentModel;
+using DesktopBox.ViewModels;
+
+namespace DesktopBox.Views;
+
+public partial class SettingsWindow : Window
+{
+    public SettingsWindow(SettingsViewModel vm)
+    {
+        InitializeComponent();
+        DataContext = vm;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm)
+        {
+            LightRadio.IsChecked = !vm.IsDark;
+            SolidStyleRadio.IsChecked = !vm.UseAcrylicStyle;
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!App.IsShuttingDown)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        base.OnClosing(e);
+    }
+}
