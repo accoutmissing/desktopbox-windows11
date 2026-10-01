@@ -123,6 +123,7 @@ impl TrayIcon {
             AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             AppendMenuW(menu, MF_STRING, 200, w!("半透明磨砂样式"))?;
             AppendMenuW(menu, MF_STRING, 201, w!("实色样式"))?;
+            AppendMenuW(menu, MF_STRING, 207, w!("液态玻璃（预览）"))?;
             AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             AppendMenuW(menu, MF_STRING, EXIT as usize, w!("退出 DesktopBox Native"))?;
             let _ = SetForegroundWindow(self.data.hWnd);

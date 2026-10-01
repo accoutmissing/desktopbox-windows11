@@ -5,6 +5,8 @@
 //! HostBackdrop visuals. This keeps the parity UI intact while the new path is
 //! measured before a complete compositor migration.
 
+#[cfg(feature = "windows-platform")]
+use super::desktop_host;
 use crate::geometry::RectI32;
 use std::{
     collections::{HashMap, HashSet},
@@ -44,7 +46,7 @@ use windows::{
         },
         UI::WindowsAndMessaging::{
             CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, HTTRANSPARENT,
-            HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, RegisterClassExW,
+            IDC_ARROW, LoadCursorW, MA_NOACTIVATE, RegisterClassExW,
             SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
             ShowWindow, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSEXW,
             WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_NOACTIVATE,
@@ -57,9 +59,9 @@ use windows_core::{BOOL, Error, GUID, HRESULT, HSTRING, Interface, PCWSTR, Resul
 use windows_numerics::{Vector2, Vector3};
 
 const WINDOW_CLASS: PCWSTR = w!("DesktopBox.Native.LiveBackdrop");
-pub(super) const DEFAULT_BLUR_AMOUNT: f32 = 24.0;
-pub(super) const MIN_BLUR_AMOUNT: f32 = 0.0;
-pub(super) const MAX_BLUR_AMOUNT: f32 = 96.0;
+pub const DEFAULT_BLUR_AMOUNT: f32 = 24.0;
+pub const MIN_BLUR_AMOUNT: f32 = 0.0;
+pub const MAX_BLUR_AMOUNT: f32 = 96.0;
 const BLUR_EFFECT_NAME: &str = "Blur";
 const BLUR_PROPERTY_NAME: &str = "Blur.BlurAmount";
 const CORNER_RADIUS_DIP: f32 = 14.0;
@@ -159,16 +161,19 @@ impl IGraphicsEffectD2D1Interop_Impl for GaussianBlurEffect_Impl {
 }
 
 /// One process-wide WUC compositor/effect factory. All monitor hosts reuse it.
-pub(super) struct LiveBackdropRuntime {
-    _winrt: WinRtGuard,
-    _dispatcher: DispatcherQueueController,
+pub struct LiveBackdropRuntime {
     compositor: Compositor,
     factory: CompositionEffectFactory,
     parameter_name: HSTRING,
+    _dispatcher: DispatcherQueueController,
+    // COM objects above must be released before the apartment guard.
+    _winrt: WinRtGuard,
 }
 
 impl LiveBackdropRuntime {
-    pub(super) unsafe fn new(instance: HINSTANCE) -> Result<Self> {
+    /// # Safety
+    /// Call on the UI thread and keep the runtime/hosts on that same thread.
+    pub unsafe fn new(instance: HINSTANCE) -> Result<Self> {
         unsafe { register_window_class(instance)? };
         let winrt = WinRtGuard::new()?;
         let dispatcher = unsafe {
@@ -199,7 +204,9 @@ impl LiveBackdropRuntime {
         })
     }
 
-    pub(super) unsafe fn create_host(
+    /// # Safety
+    /// All handles must be valid and owned/used on this runtime's UI thread.
+    pub unsafe fn create_host(
         &self,
         instance: HINSTANCE,
         monitor: RectI32,
@@ -260,7 +267,12 @@ impl LiveBackdropRuntime {
                 visuals: HashMap::new(),
                 dpi,
             };
+            // The standalone Slint bridge installs geometry and the Z-order
+            // band before its first show. Don't expose an empty visual tree.
+            #[cfg(feature = "windows-platform")]
             unsafe { host.show_behind(content_hwnd, true)? };
+            #[cfg(not(feature = "windows-platform"))]
+            let _ = content_hwnd;
             Ok(host)
         })();
         if creation.is_err() {
@@ -276,7 +288,7 @@ struct LiveBoxVisual {
     clip_geometry: CompositionRoundedRectangleGeometry,
 }
 
-pub(super) struct LiveBackdropHost {
+pub struct LiveBackdropHost {
     hwnd: HWND,
     _target: DesktopWindowTarget,
     root: ContainerVisual,
@@ -288,7 +300,22 @@ pub(super) struct LiveBackdropHost {
 }
 
 impl LiveBackdropHost {
-    pub(super) fn sync_boxes<'a>(
+    pub fn is_window(&self) -> bool {
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(self.hwnd)).as_bool() }
+    }
+
+    #[cfg(all(debug_assertions, feature = "windows-platform"))]
+    pub(super) fn owner(&self) -> HWND {
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(self.hwnd).ok() }
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "windows-platform")]
+    pub(super) unsafe fn set_desktop_owner(&self, owner: HWND, bounds: RectI32) -> Result<()> {
+        unsafe { desktop_host::set_owner(self.hwnd, owner, bounds) }
+    }
+
+    pub fn sync_boxes<'a>(
         &mut self,
         boxes: impl IntoIterator<Item = (&'a str, RectI32)>,
     ) -> Result<()> {
@@ -370,6 +397,12 @@ impl LiveBackdropHost {
             return Err(Error::from_thread());
         }
         for rect in rects {
+            #[cfg(all(feature = "native-backdrop", not(feature = "windows-platform")))]
+            let rect = {
+                let size = self.root.Size()?;
+                let Some(rect) = rect.intersection(RectI32::from_xywh(0, 0, size.X.round() as i32, size.Y.round() as i32)) else { continue };
+                rect
+            };
             let region = unsafe {
                 CreateRectRgn(
                     rect.left,
@@ -397,14 +430,17 @@ impl LiveBackdropHost {
 
     /// Updates the shared GPU effect property for every box on this monitor.
     /// No brush, visual, or backdrop source is recreated while the slider moves.
-    pub(super) fn set_blur_amount(&self, amount: f32) -> Result<()> {
+    pub fn set_blur_amount(&self, amount: f32) -> Result<()> {
         self.brush.Properties()?.InsertScalar(
             &self.blur_property,
             amount.clamp(MIN_BLUR_AMOUNT, MAX_BLUR_AMOUNT),
         )
     }
 
-    pub(super) unsafe fn show_behind(&self, content_hwnd: HWND, visible: bool) -> Result<()> {
+    /// # Safety
+    /// `content_hwnd` must remain valid on the creating UI thread.
+    pub unsafe fn show_behind(&self, content_hwnd: HWND, visible: bool) -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER;
         if visible {
             unsafe {
                 SetWindowPos(
@@ -414,7 +450,7 @@ impl LiveBackdropHost {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
                 )?;
             }
         } else {
@@ -423,14 +459,52 @@ impl LiveBackdropHost {
         Ok(())
     }
 
+    /// Update a small standalone host without recreating its target/brush.
+    /// # Safety
+    /// Called on the creating UI thread; coordinates are physical screen pixels.
+    #[cfg(feature = "native-backdrop")]
+    pub unsafe fn set_bounds(&mut self, bounds: RectI32, dpi: u32) -> Result<()> {
+        self.dpi = dpi.max(1);
+        self.root.SetSize(Vector2 { X: bounds.width().max(1) as f32, Y: bounds.height().max(1) as f32 })?;
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                None,
+                bounds.left,
+                bounds.top,
+                bounds.width().max(1),
+                bounds.height().max(1),
+                SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Read the actual composition property for development verification.
+    #[cfg(feature = "native-backdrop")]
+    pub fn blur_amount(&self) -> Result<f32> {
+        let mut value = 0.0;
+        let status = self.brush.Properties()?.TryGetScalar(&self.blur_property, &mut value)?;
+        if status != windows::UI::Composition::CompositionGetValueStatus::Succeeded {
+            return Err(Error::from_hresult(E_INVALIDARG_HR));
+        }
+        Ok(value)
+    }
+    #[cfg(feature = "native-backdrop")]
+    pub fn window_identity(&self) -> usize { self.hwnd.0 as usize }
+
     /// Keeps the backdrop and content in the same Z-order band, with content
     /// immediately above the backdrop. Promoting only the content HWND leaves
     /// HostBackdropBrush behind normal application windows on some systems.
-    pub(super) unsafe fn set_topmost_behind(
+    /// # Safety
+    /// `content_hwnd` must remain valid on this backdrop's UI thread.
+    #[cfg(any(feature = "windows-platform", feature = "native-backdrop"))]
+    pub unsafe fn set_topmost_behind(
         &self,
         content_hwnd: HWND,
         topmost: bool,
     ) -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST};
         let band = if topmost {
             HWND_TOPMOST
         } else {
@@ -444,7 +518,7 @@ impl LiveBackdropHost {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             )?;
             SetWindowPos(
                 content_hwnd,
@@ -453,13 +527,13 @@ impl LiveBackdropHost {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             )?;
         }
         Ok(())
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "windows-platform"))]
     pub(super) unsafe fn is_topmost(&self) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_TOPMOST,

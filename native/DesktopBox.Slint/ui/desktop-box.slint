@@ -1,0 +1,218 @@
+export { MenuSurface } from "menu.slint";
+
+export struct FileTile {
+    index: int,
+    id: string,
+    name: string,
+    icon: image,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    selected: bool,
+    icon-size: float,
+    horizontal: bool,
+}
+
+export struct TabLabel { name: string, x: float, width: float }
+
+component HeaderButton inherits Rectangle {
+    in property <int> kind;
+    in property <bool> collapsed;
+    in property <string> hint;
+    callback activated;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: touch.pressed ? #ffffff25 : touch.has-hover ? #ffffff18 : #ffffff0b;
+    border-width: 1px;
+    border-color: #ffffff18;
+    animate background { duration: 100ms; }
+    if (root.kind == 0): Text { text: "⋯"; color: #dce4ed; font-family: "Segoe UI Symbol"; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
+    if (root.kind > 0): Image { x: 3px; y: 3px; width: 18px; height: 18px; source: root.kind == 2 ? @image-url("assets/eye.svg") : root.collapsed ? @image-url("assets/chevron-down.svg") : @image-url("assets/chevron-up.svg"); }
+    touch := TouchArea { clicked => { root.activated(); } }
+}
+
+export component DesktopBox inherits Window {
+    title: root.box-name + " · Slint 重构预览";
+    preferred-width: 360px;
+    preferred-height: 320px;
+    min-width: 220px;
+    min-height: 44px;
+    no-frame: true;
+    background: transparent;
+    default-font-family: "Segoe UI";
+    default-font-size: 12px;
+
+    in property <string> box-name: "DesktopBox Slint";
+    in property <bool> collapsed: false;
+    in property <int> material: 2;
+    in property <float> pixel-scale: 1;
+    in property <float> surface-offset-x: 0;
+    in property <float> surface-offset-y: 0;
+    in property <[FileTile]> files;
+    in property <[FileTile]> previous-files;
+    in property <[TabLabel]> tabs;
+    in property <int> active-tab: 0;
+    in property <float> content-height: 260;
+    in property <float> scroll-offset: 0;
+    in-out property <float> tab-progress: 1;
+    in property <bool> animate-tabs: false;
+    in property <int> tab-direction: 1;
+    out property <float> animated-progress: root.tab-progress;
+    animate animated-progress { duration: root.animate-tabs ? 180ms : 0ms; easing: ease-out; }
+    in property <bool> icons-hidden: false;
+    in property <bool> snap-enabled: true;
+    in property <bool> follow-enabled: true;
+    in property <int> view-mode: 0;
+    in property <bool> marquee-visible: false;
+    in property <float> marquee-x;
+    in property <float> marquee-y;
+    in property <float> marquee-width;
+    in property <float> marquee-height;
+    in-out property <bool> ctrl-down: false;
+    in-out property <bool> shift-down: false;
+    callback command(int);
+    callback select-tab(int);
+    callback file-click(int, bool, bool);
+    callback file-open(int);
+    callback rename(string, int);
+    callback drag-pointer(int);
+    callback resize-pointer(int, int);
+    callback scroll(float);
+    callback content-pointer(int, float, float, bool);
+
+    private property <color> body-color: root.material == 0 ? #27313d99 : root.material == 1 ? #1b233449 : #27313d;
+    private property <float> content-top: root.tabs.length > 0 ? 72 : 44;
+    init => { focus.focus(); }
+
+    // Window geometry stays within its home display. Only this content canvas
+    // translates; the native HWND region crops the off-screen portion.
+    canvas := Rectangle {
+        x: root.surface-offset-x * 1px;
+        y: root.surface-offset-y * 1px;
+        width: parent.width;
+        height: parent.height;
+        focus := FocusScope {
+            width: parent.width;
+            height: parent.height;
+            key-pressed(event) => {
+                root.ctrl-down = event.modifiers.control;
+                root.shift-down = event.modifiers.shift;
+                if (event.text == Key.Escape) { root.command(4); return accept; }
+                if (event.text == "a" && event.modifiers.control) { root.command(20); return accept; }
+                return reject;
+            }
+            key-released(event) => { root.ctrl-down = event.modifiers.control; root.shift-down = event.modifiers.shift; return reject; }
+        }
+
+        // Single rounded clipped body; final border sits above every child.
+        panel := Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 14px;
+            background: root.body-color;
+            clip: true;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: 44px;
+                width: parent.width;
+                background: root.material == 1 ? #ffffff12 : #ffffff38;
+                header-touch := TouchArea {
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left) { root.drag-pointer(event.kind == PointerEventKind.down ? 0 : event.kind == PointerEventKind.up ? 2 : 1); }
+                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) { root.command(0); }
+                    }
+                    moved => { if (self.pressed) { root.drag-pointer(1); } }
+                }
+                Rectangle { x: 14px; y: 18px; width: 9px; height: 9px; border-radius: 5px; background: #60cdff; }
+                Text { x: 33px; width: parent.width - 136px; height: 44px; text: root.box-name; font-size: 13px; font-weight: 600; color: #f7faff; vertical-alignment: center; overflow: elide; }
+                HeaderButton { x: parent.width - 98px; y: 10px; kind: 0; hint: "管理与设置"; activated => { root.command(0); } }
+                HeaderButton { x: parent.width - 68px; y: 10px; kind: 1; collapsed: root.collapsed; hint: "展开 / 收缩"; activated => { root.command(1); } }
+                HeaderButton { x: parent.width - 38px; y: 10px; kind: 2; hint: "桌面图标开关待迁移"; activated => { root.command(2); } }
+            }
+            if (!root.collapsed && root.tabs.length > 0): Rectangle {
+                y: 44px;
+                height: 28px;
+                width: parent.width;
+                background: #ffffff0b;
+                for tab[index] in root.tabs: Rectangle {
+                    x: tab.x * 1px;
+                    y: 3px;
+                    width: tab.width * 1px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: index == root.active-tab ? #60cdff32 : tab-touch.has-hover ? #ffffff10 : transparent;
+                    animate background { duration: 120ms; }
+                    Text { text: tab.name; color: index == root.active-tab ? #f7faff : #cddbeb; horizontal-alignment: center; vertical-alignment: center; }
+                    tab-touch := TouchArea { clicked => { root.select-tab(index); } }
+                }
+            }
+            if (!root.collapsed): Rectangle {
+                x: 4px;
+                y: root.content-top * 1px;
+                width: parent.width - 8px;
+                height: max(0px, parent.height - self.y);
+                clip: true;
+                content-touch := TouchArea {
+                    scroll-event(event) => { root.scroll(event.delta-y / 1px); return accept; }
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) { root.command(0); }
+                        if (event.button == PointerEventButton.left) { root.content-pointer(event.kind == PointerEventKind.down ? 0 : event.kind == PointerEventKind.up ? 2 : 1, self.mouse-x / 1px, self.mouse-y / 1px, root.ctrl-down); }
+                    }
+                    moved => { if (self.pressed) { root.content-pointer(1, self.mouse-x / 1px, self.mouse-y / 1px, root.ctrl-down); } }
+                }
+                Rectangle {
+                    x: root.tab-direction * (1 - root.animated-progress) * parent.width;
+                    y: 0px;
+                    width: parent.width;
+                    height: max(parent.height, root.content-height * 1px);
+                    for file[index] in root.files: Rectangle {
+                        x: file.x * 1px;
+                        y: file.y * 1px;
+                        width: file.width * 1px;
+                        height: file.height * 1px;
+                        border-radius: 8px;
+                        background: file.selected ? #60cdff4d : file-touch.has-hover ? #ffffff0c : transparent;
+                        border-width: file.selected ? 1px : 0px;
+                        border-color: #8bdaffbb;
+                        animate background { duration: 100ms; }
+                        Image { x: file.horizontal ? 8px : (parent.width - self.width) / 2; y: file.horizontal ? (parent.height - self.height) / 2 : 9px; width: file.icon-size * 1px; height: self.width; source: file.icon; image-fit: contain; }
+                        Text { x: file.horizontal ? (file.icon-size + 16) * 1px : 3px; y: file.horizontal ? 0px : (file.icon-size + 14) * 1px; width: parent.width - self.x - 3px; height: file.horizontal ? parent.height : 26px; text: file.name; color: #f7faff; horizontal-alignment: file.horizontal ? left : center; vertical-alignment: center; overflow: elide; }
+                        file-touch := TouchArea {
+                            clicked => { root.file-click(file.index, root.ctrl-down, root.shift-down); }
+                            double-clicked => { root.file-open(file.index); }
+                            scroll-event(event) => { root.scroll(event.delta-y / 1px); return accept; }
+                        }
+                    }
+                }
+                if (root.animate-tabs && root.animated-progress < 1): Rectangle {
+                    x: -root.tab-direction * root.animated-progress * parent.width;
+                    width: parent.width;
+                    height: parent.height;
+                    for file in root.previous-files: Rectangle {
+                        x: file.x * 1px; y: file.y * 1px; width: file.width * 1px; height: file.height * 1px;
+                        border-radius: 8px; background: file.selected ? #60cdff4d : transparent;
+                        Image { x: file.horizontal ? 8px : (parent.width - self.width) / 2; y: file.horizontal ? (parent.height - self.height) / 2 : 9px; width: file.icon-size * 1px; height: self.width; source: file.icon; image-fit: contain; }
+                        Text { x: file.horizontal ? (file.icon-size + 16) * 1px : 3px; y: file.horizontal ? 0px : (file.icon-size + 14) * 1px; width: parent.width - self.x - 3px; height: file.horizontal ? parent.height : 26px; text: file.name; color: #f7faff; horizontal-alignment: file.horizontal ? left : center; vertical-alignment: center; overflow: elide; }
+                    }
+                }
+                if (root.marquee-visible): Rectangle { x: root.marquee-x * 1px; y: root.marquee-y * 1px; width: root.marquee-width * 1px; height: root.marquee-height * 1px; background: #60cdff25; border-width: 1px; border-color: #60cdff; }
+                if (root.content-height > self.height / 1px): Rectangle { x: parent.width - 3px; y: (root.scroll-offset / root.content-height) * parent.height; width: 2px; height: max(18px, parent.height * parent.height / (root.content-height * 1px)); border-radius: 1px; background: #d8e4f0aa; }
+            }
+        }
+        // Resize edges are later than content, matching physical hit geometry.
+        for edge[index] in [0, 1, 2, 3, 4, 5, 6, 7]: TouchArea {
+            x: index == 0 || index == 4 || index == 6 ? 0px : index == 1 || index == 5 || index == 7 ? parent.width - 6px : 6px;
+            y: index == 2 || index == 4 || index == 5 ? 0px : index == 3 || index == 6 || index == 7 ? parent.height - 6px : 6px;
+            width: index == 2 || index == 3 ? parent.width - 12px : 6px;
+            height: index < 2 ? parent.height - 12px : 6px;
+            mouse-cursor: index < 2 ? ew-resize : index < 4 ? ns-resize : index == 4 || index == 7 ? nwse-resize : nesw-resize;
+            pointer-event(event) => { if (event.button == PointerEventButton.left) { root.resize-pointer(event.kind == PointerEventKind.down ? 0 : event.kind == PointerEventKind.up ? 2 : 1, index); } }
+            moved => { if (self.pressed) { root.resize-pointer(1, index); } }
+        }
+        if (!root.collapsed): Image { x: parent.width - 22px; y: parent.height - 24px; width: 20px; height: 20px; source: @image-url("assets/resize.svg"); }
+        Rectangle { width: parent.width; height: parent.height; border-radius: 14px; border-width: (1 / root.pixel-scale) * 1px; border-color: root.material == 1 ? #ffffff35 : #ffffff80; background: transparent; }
+    }
+}

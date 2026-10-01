@@ -8,7 +8,9 @@ fn main() {
     println!("cargo:rerun-if-changed=desktopbox-native.rc");
     println!("cargo:rerun-if-changed=desktopbox-native.manifest");
     println!("cargo:rerun-if-changed=assets/desktopbox.ico");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || env::var_os("CARGO_FEATURE_WINDOWS_PLATFORM").is_none()
+    {
         return;
     }
 

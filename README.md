@@ -6,6 +6,8 @@
 
 免费开源的 Windows 桌面整理工具 · 单文件绿色版 · 零联网零遥测
 
+> 当前正在进行 [Slint + Rust 重构](native/DesktopBox.Slint/README.md)。新工程仅为隔离预览，尚未具备完整稳定版功能；以下现有 WPF 说明与原安装版保持不变。[迁移范围与验证记录](docs/design/slint-rust-reconstruction.md)
+
 ![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet)
 ![WPF](https://img.shields.io/badge/WPF-.NET-blueviolet)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)

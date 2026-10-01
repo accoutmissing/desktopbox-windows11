@@ -1,0 +1,28 @@
+[package]
+name = "desktopbox-slint"
+version = "0.3.3"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[features]
+default = ["gpu-opengl"]
+gpu-d3d = ["slint/renderer-femtovg-wgpu", "slint/unstable-wgpu-30"]
+gpu-opengl = ["slint/renderer-femtovg"]
+
+[dependencies]
+desktopbox-core = { package = "desktopbox-native", path = "../DesktopBox.Native", default-features = false, features = ["native-backdrop"] }
+slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "compat-1-18", "unstable-winit-030", "raw-window-handle-06"] }
+raw-window-handle = "0.6"
+png = "0.18"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+panic = "abort"
+strip = "symbols"

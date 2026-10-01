@@ -1,3 +1,4 @@
+use crate::theme::MaterialStyle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -127,6 +128,8 @@ impl BoxTabConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_style: Option<MaterialStyle>,
     #[serde(default = "enabled")]
     pub use_acrylic_style: bool,
     #[serde(default = "enabled")]
@@ -142,11 +145,25 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            material_style: None,
             use_acrylic_style: true,
             enable_box_snap: true,
             enable_resize_follow: true,
             enable_live_acrylic_interaction: false,
             acrylic_blur_radius: default_acrylic_blur_radius(),
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn effective_material_style(&self) -> MaterialStyle {
+        match self.material_style {
+            Some(
+                style
+                @ (MaterialStyle::Acrylic | MaterialStyle::Solid | MaterialStyle::LiquidGlass),
+            ) => style,
+            _ if self.use_acrylic_style => MaterialStyle::Acrylic,
+            _ => MaterialStyle::Solid,
         }
     }
 }
@@ -191,6 +208,35 @@ fn default_height() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_preference_is_compatible_with_legacy_and_future_configs() {
+        for (json, expected) in [
+            (r#"{}"#, MaterialStyle::Acrylic),
+            (r#"{"useAcrylicStyle":false}"#, MaterialStyle::Solid),
+            (
+                r#"{"useAcrylicStyle":false,"materialStyle":"liquidGlass"}"#,
+                MaterialStyle::LiquidGlass,
+            ),
+            (
+                r#"{"useAcrylicStyle":true,"materialStyle":"solid"}"#,
+                MaterialStyle::Solid,
+            ),
+            (
+                r#"{"useAcrylicStyle":false,"materialStyle":"futureStyle"}"#,
+                MaterialStyle::Solid,
+            ),
+        ] {
+            let settings: AppSettings = serde_json::from_str(json).unwrap();
+            assert_eq!(settings.effective_material_style(), expected);
+        }
+        assert!(
+            serde_json::to_value(AppSettings::default())
+                .unwrap()
+                .get("materialStyle")
+                .is_none()
+        );
+    }
 
     #[test]
     fn reads_existing_camel_case_schema_and_ignores_old_fields() {

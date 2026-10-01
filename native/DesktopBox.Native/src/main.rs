@@ -9,6 +9,26 @@ use windows::{
 };
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    if env::args_os().any(|argument| argument == "--material-preview")
+        || env::current_exe()
+            .ok()
+            .is_some_and(|path| is_preview_binary(&path))
+    {
+        if let Err(error) = desktopbox_native::platform::run_material_preview() {
+            let message = format!("材质预览失败：{error}");
+            if env::args_os().any(|argument| {
+                argument == "--preview-snapshot" || argument == "--preview-close-after-ms"
+            }) {
+                eprintln!("{message}");
+            } else {
+                // Release preview builds have no console: make failures visible.
+                report_startup_error(&message);
+            }
+            std::process::exit(1);
+        }
+        return;
+    }
     let explicit_path = config_argument();
     let config_path = explicit_path.clone().or_else(default_config_path);
     let config = match load_or_demo_config(config_path, explicit_path.is_some()) {
@@ -21,8 +41,20 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     if let Err(error) = desktopbox_native::platform::run(config) {
+        #[cfg(debug_assertions)]
+        if env::var_os("DESKTOPBOX_NATIVE_DESKTOP_SELF_TEST").is_some() {
+            eprintln!("桌面自检失败：{error}");
+            std::process::exit(1);
+        }
         report_startup_error(&format!("DesktopBox Native 启动失败：{error}"));
     }
+}
+
+fn is_preview_binary(path: &std::path::Path) -> bool {
+    path.file_stem().is_some_and(|name| {
+        name.to_string_lossy()
+            .eq_ignore_ascii_case("DesktopBox-Glass-Preview")
+    })
 }
 
 fn load_or_demo_config(path: Option<PathBuf>, explicit: bool) -> Result<AppConfig, String> {
@@ -95,6 +127,20 @@ fn demo_config(source_path: Option<PathBuf>) -> AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_binary_never_enters_the_user_config_startup_path() {
+        assert!(is_preview_binary(std::path::Path::new(
+            "DesktopBox-Glass-Preview.exe"
+        )));
+        assert!(is_preview_binary(std::path::Path::new(
+            "desktopbox-glass-preview.EXE"
+        )));
+        assert!(!is_preview_binary(std::path::Path::new("DesktopBox.exe")));
+        assert!(!is_preview_binary(std::path::Path::new(
+            "desktopbox-native.exe"
+        )));
+    }
 
     #[test]
     fn missing_default_config_uses_demo_but_missing_explicit_config_errors() {

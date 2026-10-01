@@ -1,0 +1,182 @@
+import { Palette, Slider, Switch, LineEdit, AboutSlint, ScrollView } from "std-widgets.slint";
+
+component MenuAction inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> selected: false;
+    in property <bool> centered: false;
+    callback activated;
+    height: 32px;
+    border-radius: 6px;
+    background: root.selected ? #60cdff28 : touch.pressed ? #ffffff1c : touch.has-hover ? #ffffff0e : transparent;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: #60cdffb0;
+    opacity: root.enabled ? 1 : 0.42;
+    animate background { duration: 100ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    forward-focus: keys;
+    Text { x: root.centered ? 0px : 10px; width: parent.width - self.x; height: parent.height; text: root.text; color: #f7faff; font-size: 12px; horizontal-alignment: root.centered ? center : left; vertical-alignment: center; overflow: elide; }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => { if (event.text == Key.Return || event.text == " ") { root.activated(); return accept; } return reject; }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { keys.focus(); root.activated(); } }
+}
+component SectionTitle inherits Text {
+    color: #aabbca;
+    font-size: 11px;
+    height: 20px;
+    vertical-alignment: center;
+}
+component Divider inherits Rectangle { height: 1px; background: #ffffff12; }
+
+export component MenuSurface inherits Window {
+    title: "DesktopBox · 盒子设置";
+    no-frame: true;
+    background: transparent;
+    preferred-width: 288px;
+    preferred-height: root.page == 0 ? 660px : root.page == 1 ? 188px : 320px;
+    min-width: 240px;
+    min-height: 160px;
+    default-font-family: "Segoe UI";
+    default-font-size: 12px;
+    in property <string> box-name;
+    in property <string> tab-name;
+    in property <bool> has-tabs;
+    in property <bool> can-transfer;
+    in property <bool> has-selection;
+    in property <bool> snap-enabled;
+    in property <bool> follow-enabled;
+    in property <int> material: 2;
+    in property <int> view-mode;
+    in property <float> pixel-scale: 1;
+    in-out property <float> blur-value: 24;
+    in property <bool> blur-supported: true;
+    in property <string> blur-status;
+    in-out property <int> page: 0;
+    in-out property <int> rename-kind: 0;
+    in-out property <string> rename-text;
+    in-out property <length> menu-scroll-y: 0px;
+    callback command(int);
+    callback rename(string, int);
+    callback blur-changed(float);
+    callback page-changed(int);
+    callback request-close;
+    private property <bool> blur-enabled: root.material < 2 && root.blur-supported;
+    private property <color> surface-color: root.material == 0 ? #27313db8 : root.material == 1 ? #1b233499 : #27313d;
+    init => { Palette.color-scheme = ColorScheme.dark; keyboard.focus(); }
+    public function reset-page() { root.page = 0; root.menu-scroll-y = 0px; keyboard.focus(); }
+    function open-rename(kind: int) { root.rename-kind = kind; root.rename-text = kind == 0 ? root.box-name : root.tab-name; root.page = 1; root.page-changed(1); }
+    keyboard := FocusScope {
+        width: root.width;
+        height: root.height;
+        key-pressed(event) => { if (event.text == Key.Escape) { root.request-close(); return accept; } return reject; }
+        panel := Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 14px;
+            clip: true;
+            background: root.surface-color;
+            Rectangle { x: 0px; y: 0px; width: parent.width; height: 46px; background: #ffffff10; }
+            Text { x: 16px; y: 0px; width: parent.width - 82px; height: 46px; text: root.page == 1 ? "重命名" : root.page == 2 ? "关于 DesktopBox" : "盒子设置"; font-size: 13px; font-weight: 600; color: #f7faff; vertical-alignment: center; }
+            MenuAction { x: parent.width - 58px; y: 7px; width: 46px; text: "完成"; centered: true; activated => { root.request-close(); } }
+            if (root.page == 0): body := ScrollView {
+                x: 12px; y: 54px; width: parent.width - 24px; height: parent.height - 66px;
+                content-width: self.visible-width;
+                content-height: content.min-height;
+                content-y <=> root.menu-scroll-y;
+                content := VerticalLayout {
+                    width: body.visible-width;
+                    height: self.min-height;
+                    spacing: 4px;
+                    Text { text: root.box-name; color: #cddbeb; font-size: 11px; height: 22px; overflow: elide; }
+                    MenuAction { text: "重命名盒子"; activated => { root.open-rename(0); } }
+                    MenuAction { text: "重命名当前标签"; enabled: root.has-tabs; activated => { root.open-rename(1); } }
+                    MenuAction { text: "新增标签"; activated => { root.command(3); } }
+                    MenuAction { text: "将所选项目移到下一盒子"; enabled: root.can-transfer && root.has-selection; activated => { root.command(21); } }
+                    Divider { }
+                    SectionTitle { text: "外观"; }
+                    Rectangle {
+                        height: 34px; border-radius: 8px; background: #00000015;
+                        HorizontalLayout {
+                            padding: 2px; spacing: 2px;
+                            MenuAction { text: "磨砂"; centered: true; selected: root.material == 0; activated => { root.command(10); } }
+                            MenuAction { text: "玻璃"; centered: true; selected: root.material == 1; activated => { root.command(11); } }
+                            MenuAction { text: "实色"; centered: true; selected: root.material == 2; activated => { root.command(12); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 24px;
+                        Text { text: "模糊程度"; color: #f7faff; vertical-alignment: center; }
+                        Text { text: root.blur-value == 0 ? "关闭" : round(root.blur-value) + " / 96"; color: root.blur-enabled ? #60cdff : #aabbca; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    Slider {
+                        minimum: 0; maximum: 96; step: 1;
+                        enabled: root.blur-enabled;
+                        value <=> root.blur-value;
+                        height: 28px;
+                        accessible-label: "实时背景模糊程度";
+                        changed(value) => { root.blur-changed(value); }
+                    }
+                    HorizontalLayout {
+                        height: 22px;
+                        Text { text: "关闭"; color: #aabbca; font-size: 10px; }
+                        MenuAction { text: "恢复 24"; enabled: root.blur-enabled; centered: true; height: 22px; activated => { root.blur-value = 24; root.blur-changed(24); } }
+                        Text { text: "强"; color: #aabbca; font-size: 10px; horizontal-alignment: right; }
+                    }
+                    Text { text: root.blur-status != "" ? root.blur-status : root.material == 2 ? "实色样式不使用背景模糊" : root.blur-value == 0 ? "背景模糊已关闭 · 保留透明样式" : "实时 GPU 模糊 · 不改变透明度"; color: #aabbca; font-size: 10px; height: root.blur-status != "" ? 36px : 18px; wrap: word-wrap; }
+                    Divider { }
+                    SectionTitle { text: "布局"; }
+                    Switch { text: "盒子吸附"; checked: root.snap-enabled; height: 28px; toggled => { root.command(13); } }
+                    Switch { text: "联动调整"; checked: root.follow-enabled; height: 28px; toggled => { root.command(14); } }
+                    Divider { }
+                    SectionTitle { text: "视图"; }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        MenuAction { text: "大图标"; centered: true; selected: root.view-mode == 0; activated => { root.command(30); } }
+                        MenuAction { text: "中图标"; centered: true; selected: root.view-mode == 1; activated => { root.command(31); } }
+                        MenuAction { text: "小图标"; centered: true; selected: root.view-mode == 2; activated => { root.command(32); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        MenuAction { text: "列表"; centered: true; selected: root.view-mode == 3; activated => { root.command(33); } }
+                        MenuAction { text: "详细"; centered: true; selected: root.view-mode == 4; activated => { root.command(34); } }
+                        MenuAction { text: "平铺"; centered: true; selected: root.view-mode == 5; activated => { root.command(35); } }
+                    }
+                    Divider { }
+                    MenuAction { text: "关于 / 退出预览"; activated => { root.page = 2; root.page-changed(2); } }
+                }
+            }
+            if (root.page == 1): VerticalLayout {
+                x: 16px; y: 58px; width: parent.width - 32px;
+                height: parent.height - 70px;
+                alignment: start;
+                spacing: 10px;
+                Text { text: "输入新名称"; color: #cddbeb; height: 20px; }
+                LineEdit { height: 32px; text <=> root.rename-text; accessible-label: "新名称"; init => { self.focus(); } }
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 8px;
+                    MenuAction { text: "取消"; centered: true; activated => { root.page = 0; root.page-changed(0); } }
+                    MenuAction { text: "保存"; centered: true; selected: true; enabled: root.rename-text != ""; activated => { root.rename(root.rename-text, root.rename-kind); root.page = 0; root.page-changed(0); } }
+                }
+            }
+            if (root.page == 2): VerticalLayout {
+                x: 16px; y: 58px; width: parent.width - 32px; height: parent.height - 70px; spacing: 12px;
+                alignment: start;
+                Text { text: "DesktopBox · Slint 重构预览"; color: #f7faff; font-size: 13px; }
+                Text { text: "独立演示，不写入旧配置。\n原生实时背景桥接仍为实验功能。"; color: #cddbeb; wrap: word-wrap; }
+                AboutSlint { height: 108px; }
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 8px;
+                    MenuAction { text: "返回"; centered: true; activated => { root.page = 0; root.page-changed(0); } }
+                    MenuAction { text: "退出预览"; centered: true; activated => { root.command(99); } }
+                }
+            }
+        }
+        Rectangle { width: parent.width; height: parent.height; border-radius: 14px; border-width: (1 / root.pixel-scale) * 1px; border-color: #ffffff40; background: transparent; }
+    }
+}

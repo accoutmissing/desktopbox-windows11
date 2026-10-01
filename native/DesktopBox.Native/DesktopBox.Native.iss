@@ -2,7 +2,7 @@
 ; Build: ISCC.exe DesktopBox.Native.iss
 
 #define MyAppName "DesktopBox Native"
-#define MyAppVersion "0.2.11"
+#define MyAppVersion "0.2.13"
 #define MyAppExeName "DesktopBox.exe"
 #define MyAppSource "..\..\publish-native"
 

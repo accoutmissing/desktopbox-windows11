@@ -1,11 +1,12 @@
-use super::dialogs;
 use super::index_watcher::{self, IndexWatcher};
 use super::live_acrylic::{
     LiveBackdropHost, LiveBackdropRuntime, MAX_BLUR_AMOUNT, MIN_BLUR_AMOUNT,
 };
 use super::ole_drag;
 use super::tray::{self, TrayIcon};
+use super::{desktop_host, dialogs};
 use crate::management;
+use crate::theme::{Color, GlassTone, MaterialStyle, Palette};
 use crate::{
     config::{AppConfig, BoxConfig, BoxItemConfig, BoxPlacement},
     geometry::{RectI32, monitor_with_largest_overlap, snap_rect_to_neighbors},
@@ -34,13 +35,16 @@ use windows::{
                 CLSID_D2D1GaussianBlur,
                 Common::{
                     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD,
-                    D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_PIXEL_FORMAT,
+                    D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_GRADIENT_STOP,
+                    D2D1_PIXEL_FORMAT,
                 },
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_TARGET,
                 D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR,
+                D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
                 D2D1_PROPERTY_TYPE_ENUM, D2D1_PROPERTY_TYPE_FLOAT, D2D1_ROUNDED_RECT,
                 D2D1CreateDevice, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
+                ID2D1LinearGradientBrush, ID2D1RenderTarget,
             },
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::{
@@ -66,11 +70,12 @@ use windows::{
             },
             Gdi::{
                 CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
-                HGDIOBJ, HMONITOR, MONITORINFOEXW, RGN_OR, ScreenToClient, SetWindowRgn,
+                HGDIOBJ, HMONITOR, MONITORINFOEXW, RGN_OR, SetWindowRgn,
             },
             Imaging::{
-                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
-                WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
+                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICFormatConverter,
+                IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
+                WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad, WICRect,
             },
         },
         Storage::FileSystem::{
@@ -97,20 +102,19 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CREATESTRUCTW, CS_DBLCLKS, CallNextHookEx, CreatePopupMenu,
                 CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
-                DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GWL_STYLE,
-                GWLP_USERDATA, GetClassNameW, GetCursorPos, GetMessageW, GetParent,
+                DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GWLP_USERDATA,
+                GetClassNameW, GetMessageW, GetParent, GetPhysicalCursorPos as GetCursorPos,
                 GetWindowLongPtrW, GetWindowThreadProcessId, HHOOK, HMENU, HTCLIENT,
                 HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
                 IDC_SIZEWE, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_CHECKED, MF_POPUP,
                 MF_SEPARATOR, MF_STRING, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage,
                 RegisterClassExW, RegisterWindowMessageW, SW_SHOWNORMAL, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor,
-                SetForegroundWindow, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos,
-                SetWindowsHookExW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-                TranslateMessage, UnhookWindowsHookEx, WH_MOUSE_LL, WM_COMMAND, WM_CONTEXTMENU,
-                WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-                WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+                SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetForegroundWindow, SetTimer,
+                SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, WH_MOUSE_LL, WM_COMMAND,
+                WM_CONTEXTMENU, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW,
                 WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
                 WS_EX_TOOLWINDOW, WS_POPUP, WindowFromPoint,
             },
@@ -119,6 +123,10 @@ use windows::{
     core::{BOOL, HRESULT, Interface, PCWSTR, Result, w},
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+#[path = "material_preview.rs"]
+mod material_preview;
+pub use material_preview::run as run_material_preview;
 
 const WINDOW_CLASS: PCWSTR = w!("DesktopBox.Native.MonitorHost");
 const CORNER_RADIUS_DIP: i32 = layout::CORNER;
@@ -140,19 +148,18 @@ const RECEIVE_FILE_DRAG: u32 = 0x8016;
 const RECONFIGURE_DISPLAYS: u32 = 0x8017;
 const SHOW_ALL_BOXES: u32 = 0x8018;
 const CONFIG_SAVE_ERROR_MESSAGE: u32 = 0x8019;
+const RESTORE_DESKTOP_LAYER: u32 = 0x801a;
 const DISPLAY_TIMER_ID: usize = 5;
 const EDGE_HOVER_TIMER_ID: usize = 6;
 const EDGE_ANIMATION_TIMER_ID: usize = 7;
 const CONFIG_SAVE_ERROR_TIMER_ID: usize = 8;
+const DESKTOP_LAYER_TIMER_ID: usize = 9;
 const EDGE_ANIMATION_SECONDS: f64 = 0.18;
 const EDGE_HIDE_DELAY_SECONDS: f64 = 0.65;
 const EDGE_REVEAL_DIP: i32 = 8;
 const EDGE_TRIGGER_DIP: i32 = 32;
 const EDGE_HOVER_PADDING_DIP: i32 = 10;
 const ICON_CACHE_CAPACITY: usize = 256;
-// 迁移预览阶段先使用可验证的顶层宿主；桌面父窗口方案在不同 Explorer
-// 会话中可能被壁纸 WorkerW 完全遮挡，待独立验证通过后再恢复嵌入。
-const ENABLE_DESKTOP_PARENT: bool = false;
 static TASKBAR_CREATED_MESSAGE: AtomicU32 = AtomicU32::new(0);
 static ITEM_SEQUENCE: AtomicU32 = AtomicU32::new(1);
 static EDGE_GROUP_SEQUENCE: AtomicU32 = AtomicU32::new(1);
@@ -175,6 +182,23 @@ thread_local! {
     static PENDING_DROP: RefCell<Option<FileDrop>> = const {RefCell::new(None)};
     static SHELL_LISTENER: std::cell::Cell<isize> = const {std::cell::Cell::new(0)};
     static REBUILD_REQUESTED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    static HOST_DISPATCH_DEPTH: std::cell::Cell<u32> = const {std::cell::Cell::new(0)};
+}
+
+/// Shell calls can pump messages while a host is borrowed by its input handler.
+/// A foreground notification may queue a refresh, but must not reborrow that
+/// host until the outer handler has returned.
+struct HostDispatchGuard;
+impl HostDispatchGuard {
+    fn enter() -> Self {
+        HOST_DISPATCH_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+impl Drop for HostDispatchGuard {
+    fn drop(&mut self) {
+        HOST_DISPATCH_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
 }
 
 #[derive(Default)]
@@ -246,7 +270,7 @@ impl MonitorLayout {
 
 #[derive(Clone, Copy)]
 struct HostSettings {
-    acrylic: bool,
+    material: MaterialStyle,
     live_acrylic: bool,
     acrylic_blur_radius: f32,
     box_snap: bool,
@@ -281,6 +305,7 @@ struct ConfigPersistence {
 struct BackdropVisual {
     _surface: IDCompositionSurface,
     scale: Matrix3x2,
+    tone: GlassTone,
 }
 
 struct SelectionOverlay {
@@ -504,11 +529,18 @@ struct BoxDrawContext<'a> {
     title_format: &'a IDWriteTextFormat,
     item_format: &'a IDWriteTextFormat,
     wic_factory: &'a IWICImagingFactory,
-    acrylic: bool,
+    material: MaterialStyle,
+    glass_tone: GlassTone,
     dpi: u32,
     layer: BoxSurfaceLayer,
     scroll: i32,
     tab_rects: &'a [RectI32],
+}
+
+impl BoxDrawContext<'_> {
+    fn palette(&self) -> Palette {
+        self.material.palette_for_tone(self.glass_tone)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -552,6 +584,7 @@ struct MonitorHost {
     dpi: u32,
     monitor: MonitorLayout,
     desktop_attached: bool,
+    _dpi_watcher: WindowGuard,
     graphics: GraphicsDevice,
     target: Option<IDCompositionTarget>,
     root: Option<IDCompositionVisual2>,
@@ -561,7 +594,8 @@ struct MonitorHost {
     box_selection: Option<SelectionOverlay>,
     boxes: Vec<BoxVisual>,
     pending_boxes: Vec<BoxConfig>,
-    acrylic: bool,
+    material: MaterialStyle,
+    glass_tone: GlassTone,
     live_acrylic: bool,
     acrylic_blur_radius: f32,
     box_snap: bool,
@@ -590,6 +624,15 @@ impl Drop for MonitorHost {
 }
 
 pub fn run(config: AppConfig) -> Result<()> {
+    #[cfg(debug_assertions)]
+    let config = if std::env::var_os("DESKTOPBOX_NATIVE_DESKTOP_SELF_TEST").is_some() {
+        AppConfig {
+            source_path: None,
+            ..config
+        }
+    } else {
+        config
+    };
     let Some(_single_instance) = (unsafe { SingleInstanceGuard::acquire()? }) else {
         return Ok(());
     };
@@ -658,12 +701,9 @@ unsafe fn run_message_loop(config: AppConfig) -> Result<()> {
         Ordering::Relaxed,
     );
     let graphics = with_context(unsafe { GraphicsDevice::new() }, "初始化 GPU 合成设备")?;
-    let desktop_host = if ENABLE_DESKTOP_PARENT {
-        with_context(unsafe { find_desktop_host() }, "定位 Windows 桌面宿主")?
-    } else {
-        HWND::default()
-    };
-    let use_acrylic_style = config.settings.use_acrylic_style;
+    let desktop_host = with_context(unsafe { desktop_host::find() }, "定位 Windows 桌面宿主")?;
+    let material = config.settings.effective_material_style();
+    let use_acrylic_style = material.is_translucent();
     let enable_box_snap = config.settings.enable_box_snap;
     let enable_live_acrylic_interaction =
         config.settings.enable_live_acrylic_interaction && use_acrylic_style;
@@ -686,7 +726,7 @@ unsafe fn run_message_loop(config: AppConfig) -> Result<()> {
     };
     let grouped = group_boxes_by_monitor(config.boxes, &monitors);
     let host_settings = HostSettings {
-        acrylic: use_acrylic_style,
+        material,
         live_acrylic: live_backdrop_runtime.is_some(),
         acrylic_blur_radius: config
             .settings
@@ -732,6 +772,26 @@ unsafe fn run_message_loop(config: AppConfig) -> Result<()> {
     // original absolute position.
     if capture_visible_placements(false) {
         persist_config_best_effort();
+    }
+
+    #[cfg(debug_assertions)]
+    if std::env::var_os("DESKTOPBOX_NATIVE_DESKTOP_SELF_TEST").is_some() {
+        let listener = WindowGuard(unsafe { create_shell_listener(instance)? });
+        SHELL_LISTENER.with(|slot| slot.set(listener.0.0 as isize));
+        let _foreground_hook = desktop_host::ForegroundHook::install()?;
+        let result = unsafe {
+            run_desktop_self_test(
+                &mut hosts,
+                &graphics,
+                instance,
+                live_backdrop_runtime.as_ref(),
+            )
+        };
+        MONITOR_HOSTS.with(|registry| registry.borrow_mut().clear());
+        CONFIG_PERSISTENCE.with(|slot| slot.borrow_mut().take());
+        SHELL_LISTENER.with(|slot| slot.set(0));
+        drop(hosts);
+        return result;
     }
 
     #[cfg(debug_assertions)]
@@ -816,6 +876,7 @@ unsafe fn run_message_loop(config: AppConfig) -> Result<()> {
         }
     }
     SHELL_LISTENER.with(|slot| slot.set(shell_listener.0.0 as isize));
+    let _foreground_hook = desktop_host::ForegroundHook::install()?;
     if CONFIG_SAVE_ERROR.with(|slot| slot.borrow().is_some()) {
         unsafe {
             let _ = PostMessageW(
@@ -836,7 +897,7 @@ unsafe fn run_message_loop(config: AppConfig) -> Result<()> {
             Err(error) => eprintln!("启动桌面索引监听失败：{error}"),
         }
     }
-    if ENABLE_DESKTOP_PARENT && hosts.iter().any(|host| !host.desktop_attached) {
+    if hosts.iter().any(|host| !host.desktop_attached) {
         unsafe {
             SetTimer(Some(shell_listener.0), SHELL_RETRY_TIMER_ID, 1000, None);
         }
@@ -891,6 +952,308 @@ unsafe fn run_message_loop(config: AppConfig) -> Result<()> {
     MONITOR_HOSTS.with(|registry| registry.borrow_mut().clear());
     CONFIG_PERSISTENCE.with(|slot| slot.borrow_mut().take());
     drop(hosts);
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[allow(clippy::vec_box)] // Rebuilding preserves the stable addresses registered with Win32.
+unsafe fn run_desktop_self_test(
+    hosts: &mut Vec<Box<MonitorHost>>,
+    graphics: &GraphicsDevice,
+    instance: HINSTANCE,
+    live_runtime: Option<&LiveBackdropRuntime>,
+) -> Result<()> {
+    use windows::Win32::{
+        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Graphics::Gdi::{GetDC, GetPixel, ReleaseDC},
+        UI::{
+            Shell::{IShellDispatch4, Shell},
+            WindowsAndMessaging::{
+                GWL_EXSTYLE, GWL_STYLE, GetWindowRect, IsIconic, IsWindowVisible, PM_REMOVE,
+                PeekMessageW, WM_QUIT, WS_CHILD, WS_EX_TOPMOST,
+            },
+        },
+    };
+    fn require(condition: bool, message: &str) -> Result<()> {
+        if condition {
+            Ok(())
+        } else {
+            Err(windows::core::Error::new(
+                HRESULT(0x80004005u32 as i32),
+                message,
+            ))
+        }
+    }
+    unsafe fn settle() {
+        let until = Instant::now() + std::time::Duration::from_millis(700);
+        while Instant::now() < until {
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() } {
+                unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    let desktop = unsafe { desktop_host::find()? };
+    require(!desktop.is_invalid(), "自检未找到桌面图标宿主")?;
+    for host in hosts.iter_mut().filter(|host| host.boxes.is_empty()) {
+        let work = host.inset_work();
+        let mut config = management::new_box("桌面层副屏自检");
+        config.x = (host.monitor.bounds.left + work.left + 32) as f64;
+        config.y = (host.monitor.bounds.top + work.top + 32) as f64;
+        config.width = 420.0;
+        config.height = 260.0;
+        config.expanded_height = config.height;
+        unsafe {
+            host.insert_box(config)?;
+        }
+    }
+    for host in hosts.iter() {
+        require(
+            unsafe { GetParent(host.hwnd).ok() } == Some(desktop),
+            "内容窗口未进入桌面层",
+        )?;
+        require(
+            unsafe { GetWindowLongPtrW(host.hwnd, GWL_STYLE) } & WS_CHILD.0 as isize == 0,
+            "GPU 内容窗口不应成为 Explorer 子窗口",
+        )?;
+        let mut bounds = RECT::default();
+        unsafe { GetWindowRect(host.hwnd, &mut bounds)? };
+        eprintln!(
+            "desktop {:?}: bounds={bounds:?}, expected={:?}, render dpi={}, HWND dpi={}",
+            host.hwnd,
+            host.monitor.bounds,
+            host.dpi,
+            unsafe { GetDpiForWindow(host.hwnd) }
+        );
+        require(
+            bounds.left == host.monitor.bounds.left && bounds.top == host.monitor.bounds.top,
+            "桌面挂接改变了显示器物理坐标",
+        )?;
+        require(
+            bounds.right == host.monitor.bounds.right
+                && bounds.bottom == host.monitor.bounds.bottom
+                && unsafe { GetDpiForWindow(host._dpi_watcher.0) } == host.dpi,
+            "桌面挂接改变了显示器尺寸或渲染 DPI",
+        )?;
+        if let Some(backdrop) = &host.live_backdrop {
+            require(
+                backdrop.borrow().owner() == desktop,
+                "实时背景与内容窗口不属于同一桌面层",
+            )?;
+        }
+    }
+    // Exercise Explorer's Show Desktop command rather than imitating a minimize
+    // message. Always pair toggles, including the failure path.
+    let shell: IShellDispatch4 =
+        unsafe { CoCreateInstance(&Shell, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER)? };
+    // Start each Show Desktop transition from a foreground window owned by
+    // this isolated test, rather than assuming the user's current toggle state.
+    let activator = WindowGuard(unsafe {
+        CreateWindowExW(
+            Default::default(),
+            WINDOW_CLASS,
+            w!("DesktopBox Show Desktop regression"),
+            windows::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW,
+            hosts[0].monitor.bounds.left + hosts[0].boxes[0].rect.left,
+            hosts[0].monitor.bounds.top + hosts[0].boxes[0].rect.top,
+            320,
+            200,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?
+    });
+    for iteration in 0..3 {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(activator.0, SW_SHOWNORMAL);
+            let _ = SetForegroundWindow(activator.0);
+            SetWindowPos(
+                activator.0,
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )?;
+            settle();
+            eprintln!(
+                "Before Show Desktop foreground={:?}",
+                windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+            );
+            require(
+                WindowFromPoint(POINT {
+                    x: hosts[0].monitor.bounds.left + hosts[0].boxes[0].rect.left + 28,
+                    y: hosts[0].monitor.bounds.top + hosts[0].boxes[0].rect.top + 33,
+                }) != hosts[0].hwnd,
+                "普通应用窗口不能被盒子盖住",
+            )?;
+            shell.ToggleDesktop()?;
+            settle();
+        }
+        let visible = (|| -> Result<()> {
+            for host in hosts.iter() {
+                let mut cloaked = 0u32;
+                unsafe {
+                    DwmGetWindowAttribute(
+                        host.hwnd,
+                        DWMWA_CLOAKED,
+                        &mut cloaked as *mut _ as *mut c_void,
+                        size_of::<u32>() as u32,
+                    )?
+                };
+                require(
+                    !unsafe { IsIconic(host.hwnd).as_bool() }
+                        && cloaked == 0
+                        && unsafe { IsWindowVisible(host.hwnd).as_bool() },
+                    "显示桌面后盒子被最小化、隐藏或 cloak",
+                )?;
+                for item in &host.boxes {
+                    let point = POINT {
+                        x: host.monitor.bounds.left + item.rect.left + 24,
+                        y: host.monitor.bounds.top + item.rect.top + 24,
+                    };
+                    let hit = unsafe { WindowFromPoint(point) };
+                    let mut hit_class = [0u16; 128];
+                    let hit_class_length = unsafe { GetClassNameW(hit, &mut hit_class) };
+                    eprintln!(
+                        "Show Desktop {}: content={:?}, hit={hit:?}, dpi={}, cloak={cloaked}",
+                        iteration + 1,
+                        host.hwnd,
+                        host.dpi
+                    );
+                    eprintln!(
+                        "hit class={}, foreground={:?}",
+                        String::from_utf16_lossy(&hit_class[..hit_class_length.max(0) as usize]),
+                        unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }
+                    );
+                    // Visibility and hit testing alone both pass for a black
+                    // DirectComposition child. Inspect our own opaque accent
+                    // pixel in the actual desktop composition as well.
+                    let dc = unsafe { GetDC(None) };
+                    let pixel = unsafe {
+                        GetPixel(
+                            dc,
+                            host.monitor.bounds.left
+                                + item.rect.left
+                                + (18.5 * host.dpi as f32 / 96.0).round() as i32,
+                            host.monitor.bounds.top + item.rect.top + dip_to_px(22, host.dpi),
+                        )
+                    };
+                    unsafe { ReleaseDC(None, dc) };
+                    eprintln!("Show Desktop {}: accent pixel={pixel:?}", iteration + 1);
+                    require(hit == host.hwnd, "显示桌面后盒子被其他桌面层遮挡")?;
+                    let red = (pixel.0 & 255) as i32;
+                    let green = ((pixel.0 >> 8) & 255) as i32;
+                    let blue = ((pixel.0 >> 16) & 255) as i32;
+                    require(
+                        (red - 96).abs() <= 12 && (green - 205).abs() <= 12 && blue >= 240,
+                        "显示桌面后 GPU 内容未显示：标题强调色像素不正确",
+                    )?;
+                }
+            }
+            Ok(())
+        })();
+        unsafe {
+            shell.ToggleDesktop()?;
+            settle();
+        }
+        visible?;
+    }
+    for host in hosts.iter_mut().filter(|host| !host.boxes.is_empty()) {
+        eprintln!("Testing edge dock on {:?}", host.hwnd);
+        let work = host.inset_work();
+        let original = host.boxes[0].rect;
+        host.boxes[0].rect =
+            RectI32::from_xywh(work.left, work.top, original.width(), original.height())
+                .clamp_inside(work, 0);
+        unsafe {
+            with_context(
+                host.dock_edge_group(0, &[0], layout::ScreenEdge::Left),
+                "桌面自检：收边",
+            )?;
+            with_context(host.finish_edge_animation(), "桌面自检：完成收边动画")?;
+        }
+        require(
+            unsafe { GetParent(host.hwnd).ok() }.is_none(),
+            "收边窗口未退出桌面层",
+        )?;
+        require(
+            unsafe { GetWindowLongPtrW(host.hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize != 0,
+            "收边窗口未全局置顶",
+        )?;
+        if let Some(backdrop) = &host.live_backdrop {
+            require(
+                backdrop.borrow().owner().is_invalid() && unsafe { backdrop.borrow().is_topmost() },
+                "收边时背景与内容层级不一致",
+            )?;
+        }
+        unsafe {
+            shell.ToggleDesktop()?;
+            settle();
+        }
+        let strip = POINT {
+            x: host.monitor.work.left + dip_to_px(EDGE_REVEAL_DIP, host.dpi) / 2,
+            y: host.monitor.bounds.top + host.boxes[0].rect.top + 24,
+        };
+        let edge_visible = unsafe { WindowFromPoint(strip) } == host.hwnd
+            && !unsafe { IsIconic(host.hwnd).as_bool() };
+        unsafe {
+            shell.ToggleDesktop()?;
+            settle();
+        }
+        require(edge_visible, "显示桌面时收边唤醒条被隐藏")?;
+        unsafe {
+            host.undock_all_edge_groups()?;
+        }
+        let restored_desktop = unsafe { desktop_host::find()? };
+        eprintln!(
+            "Undock owner={:?}, original desktop={desktop:?}, current desktop={restored_desktop:?}, attached={}, edged={}",
+            unsafe { GetParent(host.hwnd).ok() },
+            host.desktop_attached,
+            host.boxes.iter().any(|item| item.edge_dock.is_some())
+        );
+        require(
+            !restored_desktop.is_invalid()
+                && unsafe { GetParent(host.hwnd).ok() } == Some(restored_desktop),
+            "取消收边后未回到桌面层",
+        )?;
+        require(
+            unsafe { GetWindowLongPtrW(host.hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as isize == 0,
+            "取消收边后仍残留全局置顶标记",
+        )?;
+    }
+    let expected: HashSet<_> = snapshot_boxes().into_iter().map(|item| item.id).collect();
+    unsafe {
+        DestroyWindow(hosts[0].hwnd)?;
+    }
+    let mut quit = MSG::default();
+    require(
+        !unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool() },
+        "桌面子窗口销毁导致整个程序退出",
+    )?;
+    unsafe {
+        rebuild_display_hosts(hosts, graphics, instance, live_runtime)?;
+    }
+    require(
+        expected == snapshot_boxes().into_iter().map(|item| item.id).collect(),
+        "桌面窗口重建丢失盒子",
+    )?;
+    require(
+        hosts.iter().all(|host| {
+            host.desktop_attached
+                && unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(host.hwnd)).as_bool()
+                }
+        }),
+        "桌面窗口重建未恢复桌面层",
+    )?;
+    eprintln!("桌面层、3 次显示桌面、物理坐标/DPI、收边置顶/恢复及窗口销毁重建自检通过");
     Ok(())
 }
 
@@ -1510,8 +1873,24 @@ impl MonitorHost {
                 }
                 AppendMenuW(menu, MF_POPUP, views.0 as usize, w!("查看"))?;
                 std::mem::forget(views_guard); // parent menu now owns the submenu
-                AppendMenuW(styles, checked(self.acrylic), 200, w!("半透明磨砂"))?;
-                AppendMenuW(styles, checked(!self.acrylic), 201, w!("实色"))?;
+                AppendMenuW(
+                    styles,
+                    checked(self.material == MaterialStyle::Acrylic),
+                    200,
+                    w!("半透明磨砂"),
+                )?;
+                AppendMenuW(
+                    styles,
+                    checked(self.material == MaterialStyle::Solid),
+                    201,
+                    w!("实色"),
+                )?;
+                AppendMenuW(
+                    styles,
+                    checked(self.material == MaterialStyle::LiquidGlass),
+                    207,
+                    w!("液态玻璃（预览）"),
+                )?;
                 if self.live_acrylic {
                     AppendMenuW(styles, MF_SEPARATOR, 0, None)?;
                     AppendMenuW(styles, MF_STRING, 206, w!("调整实时模糊度…"))?;
@@ -1600,7 +1979,7 @@ impl MonitorHost {
         #[cfg(debug_assertions)]
         eprintln!("菜单命令：{command}");
         match command {
-            command @ (100..=105 | 200..=203) => unsafe {
+            command @ (100..=105 | 200..=203 | 207) => unsafe {
                 self.apply_setting(command)?;
             },
             204 => unsafe {
@@ -1874,16 +2253,21 @@ impl MonitorHost {
     }
 
     unsafe fn apply_setting(&mut self, command: i32) -> Result<()> {
+        let material = match command {
+            200 => MaterialStyle::Acrylic,
+            201 => MaterialStyle::Solid,
+            207 => MaterialStyle::LiquidGlass,
+            _ => self.material,
+        };
         let value = match command {
-            200 => true,
-            201 => false,
+            200 | 201 | 207 => material.is_translucent(),
             202 => !self.box_snap,
             203 => !self.resize_follow,
             _ => false,
         };
         let key = match command {
             100..=105 => "globalViewMode",
-            200 | 201 => "useAcrylicStyle",
+            200 | 201 | 207 => "useAcrylicStyle",
             202 => "enableBoxSnap",
             203 => "enableResizeFollow",
             _ => return Ok(()),
@@ -1898,8 +2282,9 @@ impl MonitorHost {
                             item.scroll = 0;
                         }
                     }
-                    200 | 201 => {
-                        if value && host.backdrop.is_none() {
+                    200 | 201 | 207 => {
+                        host.clear_tab_transitions()?;
+                        if value && host.backdrop.is_none() && host.live_backdrop.is_none() {
                             let catalog = with_context(
                                 WallpaperCatalog::load(&enumerate_monitors()),
                                 "读取桌面壁纸",
@@ -1911,7 +2296,25 @@ impl MonitorHost {
                         } else if !value {
                             host.backdrop = None;
                         }
-                        host.acrylic = value;
+                        host.material = material;
+                        if material == MaterialStyle::LiquidGlass {
+                            host.glass_tone = host
+                                .backdrop
+                                .as_ref()
+                                .map(|cache| cache.tone)
+                                .unwrap_or_else(|| {
+                                    WallpaperCatalog::load(&enumerate_monitors())
+                                        .ok()
+                                        .map(|catalog| {
+                                            cached_wallpaper_tone(
+                                                &host.graphics.wic_factory,
+                                                &catalog,
+                                                host.monitor.bounds,
+                                            )
+                                        })
+                                        .unwrap_or_default()
+                                });
+                        }
                         for index in 0..host.boxes.len() {
                             host.attach_box_backdrop(index)?;
                         }
@@ -1950,6 +2353,10 @@ impl MonitorHost {
                 } else {
                     serde_json::json!(value)
                 };
+                if matches!(command, 200 | 201 | 207) {
+                    persistence.document["settings"]["materialStyle"] =
+                        serde_json::json!(material.config_value());
+                }
             }
         });
         persist_config_best_effort();
@@ -2014,16 +2421,39 @@ impl MonitorHost {
             .offset(-self.monitor.bounds.left, -self.monitor.bounds.top)
     }
 
-    unsafe fn update_edge_topmost(&self) -> Result<()> {
+    unsafe fn update_edge_topmost(&mut self) -> Result<()> {
         let topmost = self.boxes.iter().any(|item| item.edge_dock.is_some());
+        // Keep GPU targets top-level. Only edge docking uses global topmost;
+        // normal boxes are owned by the desktop rather than parented into it.
+        let parent = if topmost {
+            HWND::default()
+        } else {
+            unsafe { desktop_host::find()? }
+        };
+        if let Some(backdrop) = &self.live_backdrop {
+            unsafe {
+                backdrop
+                    .borrow()
+                    .set_desktop_owner(parent, self.monitor.bounds)?
+            };
+        }
+        unsafe { desktop_host::set_owner(self.hwnd, parent, self.monitor.bounds)? };
+        self.desktop_attached = !parent.is_invalid();
         if let Some(backdrop) = &self.live_backdrop {
             // Live acrylic owns a second HWND. Both windows must enter the
             // topmost band or the background can be covered while only the
             // content remains visible.
             unsafe {
-                backdrop.borrow().set_topmost_behind(self.hwnd, topmost)?;
+                if self.desktop_attached {
+                    desktop_host::restore_z_order(self.hwnd, parent)?;
+                    backdrop
+                        .borrow()
+                        .show_behind(self.hwnd, !BOXES_HIDDEN.with(|v| v.get()))?;
+                } else {
+                    backdrop.borrow().set_topmost_behind(self.hwnd, topmost)?;
+                }
             }
-        } else {
+        } else if topmost || !self.desktop_attached {
             unsafe {
                 SetWindowPos(
                     self.hwnd,
@@ -2039,6 +2469,9 @@ impl MonitorHost {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 )?;
             }
+        }
+        if self.desktop_attached && self.live_backdrop.is_none() {
+            unsafe { desktop_host::restore_z_order(self.hwnd, parent)? };
         }
         Ok(())
     }
@@ -2463,12 +2896,17 @@ impl MonitorHost {
         settings: HostSettings,
         backdrops: BackdropResources<'_>,
     ) -> Result<Box<Self>> {
+        let _pixels = desktop_host::PhysicalPixels::enter();
+        let dpi_watcher =
+            WindowGuard(unsafe { desktop_host::create_dpi_watcher(instance, monitor.bounds)? });
+        let dpi = unsafe { GetDpiForWindow(dpi_watcher.0) }.max(96);
         let mut host = Box::new(Self {
             hwnd: HWND::default(),
             drop_registration: None,
-            dpi: 96,
+            dpi,
+            _dpi_watcher: dpi_watcher,
             monitor,
-            desktop_attached: !desktop_host.is_invalid(),
+            desktop_attached: false,
             graphics,
             target: None,
             root: None,
@@ -2478,7 +2916,8 @@ impl MonitorHost {
             box_selection: None,
             boxes: Vec::new(),
             pending_boxes,
-            acrylic: settings.acrylic,
+            material: settings.material,
+            glass_tone: GlassTone::Dark,
             live_acrylic: settings.live_acrylic && backdrops.live.is_some(),
             acrylic_blur_radius: settings
                 .acrylic_blur_radius
@@ -2495,24 +2934,16 @@ impl MonitorHost {
             edge_leave_started: HashMap::new(),
         });
 
-        let mut origin = POINT {
+        let origin = POINT {
             x: monitor.bounds.left,
             y: monitor.bounds.top,
         };
-        if host.desktop_attached {
-            let _ = unsafe { ScreenToClient(desktop_host, &mut origin) };
-        }
-        let style = if host.desktop_attached {
-            WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
-        } else {
-            WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
-        };
+        let style = WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
         // The monitor host is desktop furniture, not a normal application window.
         // Keep TOOLWINDOW even while it temporarily runs as an ownerless popup:
         // APPWINDOW forces an unwanted taskbar/Alt+Tab entry whenever desktop
         // parenting is disabled or Explorer is not ready during sign-in.
         let extended_style = WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW;
-        let parent = host.desktop_attached.then_some(desktop_host);
         let host_ptr = (&mut *host) as *mut MonitorHost as *const c_void;
         let hwnd = with_context(
             unsafe {
@@ -2525,7 +2956,7 @@ impl MonitorHost {
                     origin.y,
                     monitor.bounds.width(),
                     monitor.bounds.height(),
-                    parent,
+                    None,
                     None,
                     Some(instance),
                     Some(host_ptr),
@@ -2539,7 +2970,6 @@ impl MonitorHost {
             ole_drop_hit,
             queue_ole_drop,
         )?);
-        host.dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
         with_context(
             unsafe { host.initialize_composition(backdrops.wallpaper) },
             "绑定屏幕宿主的合成树",
@@ -2578,18 +3008,15 @@ impl MonitorHost {
             }
         }
         unsafe {
-            SetWindowPos(
-                host.hwnd,
-                None,
-                origin.x,
-                origin.y,
-                monitor.bounds.width(),
-                monitor.bounds.height(),
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOZORDER,
-            )?;
             if let Some(backdrop) = &host.live_backdrop {
-                backdrop.borrow().show_behind(host.hwnd, true)?;
+                backdrop
+                    .borrow()
+                    .set_desktop_owner(desktop_host, monitor.bounds)?;
             }
+            desktop_host::set_owner(host.hwnd, desktop_host, monitor.bounds)?;
+            desktop_host::restore_z_order(host.hwnd, desktop_host)?;
+            host.desktop_attached = !desktop_host.is_invalid();
+            host.set_visibility(true)?;
         }
         Ok(host)
     }
@@ -2612,7 +3039,7 @@ impl MonitorHost {
         )?;
         with_context(unsafe { target.SetRoot(&root) }, "设置根 visual")?;
 
-        if self.acrylic {
+        if self.material.is_translucent() {
             if !self.live_acrylic
                 && let Some(catalog) = wallpaper
             {
@@ -2624,6 +3051,23 @@ impl MonitorHost {
             )?);
         }
 
+        if self.material == MaterialStyle::LiquidGlass {
+            self.glass_tone = self
+                .backdrop
+                .as_ref()
+                .map(|cache| cache.tone)
+                .unwrap_or_else(|| {
+                    wallpaper
+                        .map(|catalog| unsafe {
+                            cached_wallpaper_tone(
+                                &self.graphics.wic_factory,
+                                catalog,
+                                self.monitor.bounds,
+                            )
+                        })
+                        .unwrap_or_default()
+                });
+        }
         let text_format = with_context(
             unsafe { self.graphics.text_format(self.dpi) },
             "创建标题文字格式",
@@ -2637,7 +3081,8 @@ impl MonitorHost {
             title_format: &text_format,
             item_format: &item_format,
             wic_factory: &self.graphics.wic_factory,
-            acrylic: self.acrylic,
+            material: self.material,
+            glass_tone: self.glass_tone,
             dpi: self.dpi,
             layer: BoxSurfaceLayer::Full,
             scroll: 0,
@@ -2749,39 +3194,25 @@ impl MonitorHost {
         Ok(())
     }
 
-    unsafe fn reattach_to_desktop_host(&mut self) -> Result<()> {
-        if !ENABLE_DESKTOP_PARENT {
+    unsafe fn reattach_to_desktop_host(&mut self, desktop: HWND) -> Result<()> {
+        if self.boxes.iter().any(|item| item.edge_dock.is_some()) {
             return Ok(());
         }
-        let desktop_host = unsafe { find_desktop_host()? };
-        if desktop_host.is_invalid() {
+        if desktop.is_invalid() {
+            self.desktop_attached = false;
             return Ok(());
         }
-        if self.desktop_attached && unsafe { GetParent(self.hwnd).ok() } == Some(desktop_host) {
-            return Ok(());
+        if let Some(backdrop) = &self.live_backdrop {
+            unsafe {
+                backdrop
+                    .borrow()
+                    .set_desktop_owner(desktop, self.monitor.bounds)?
+            };
         }
-        let child_style = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
-        unsafe {
-            SetWindowLongPtrW(self.hwnd, GWL_STYLE, child_style.0 as isize);
-            SetParent(self.hwnd, Some(desktop_host))?;
-        }
+        unsafe { desktop_host::set_owner(self.hwnd, desktop, self.monitor.bounds)? };
+        unsafe { desktop_host::restore_z_order(self.hwnd, desktop)? };
         self.desktop_attached = true;
-        let mut origin = POINT {
-            x: self.monitor.bounds.left,
-            y: self.monitor.bounds.top,
-        };
-        let _ = unsafe { ScreenToClient(desktop_host, &mut origin) };
-        unsafe {
-            SetWindowPos(
-                self.hwnd,
-                None,
-                origin.x,
-                origin.y,
-                self.monitor.bounds.width(),
-                self.monitor.bounds.height(),
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
-            )?;
-        }
+        unsafe { self.set_visibility(!BOXES_HIDDEN.with(|v| v.get()))? };
         Ok(())
     }
 
@@ -2789,39 +3220,7 @@ impl MonitorHost {
         &self,
         catalog: &WallpaperCatalog,
     ) -> Result<BackdropVisual> {
-        let cache_width =
-            ((self.monitor.bounds.width() + BACKDROP_DOWNSAMPLE - 1) / BACKDROP_DOWNSAMPLE).max(1);
-        let cache_height =
-            ((self.monitor.bounds.height() + BACKDROP_DOWNSAMPLE - 1) / BACKDROP_DOWNSAMPLE).max(1);
-        let surface = unsafe {
-            self.graphics.composition.CreateSurface(
-                cache_width as u32,
-                cache_height as u32,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                DXGI_ALPHA_MODE_PREMULTIPLIED,
-            )?
-        };
-        unsafe {
-            draw_wallpaper_surface(
-                &surface,
-                &self.graphics.wic_factory,
-                catalog,
-                self.monitor.bounds,
-                cache_width,
-                cache_height,
-            )?;
-        }
-        Ok(BackdropVisual {
-            _surface: surface,
-            scale: Matrix3x2 {
-                M11: self.monitor.bounds.width() as f32 / cache_width as f32,
-                M12: 0.0,
-                M21: 0.0,
-                M22: self.monitor.bounds.height() as f32 / cache_height as f32,
-                M31: 0.0,
-                M32: 0.0,
-            },
-        })
+        unsafe { create_wallpaper_cache(&self.graphics, catalog, self.monitor.bounds) }
     }
 
     unsafe fn attach_box_backdrop(&mut self, index: usize) -> Result<()> {
@@ -3054,7 +3453,8 @@ impl MonitorHost {
             title_format: &format,
             item_format: &item_format,
             wic_factory: &self.graphics.wic_factory,
-            acrylic: self.acrylic,
+            material: self.material,
+            glass_tone: self.glass_tone,
             dpi: self.dpi,
             layer: BoxSurfaceLayer::Full,
             scroll: item.scroll,
@@ -3376,7 +3776,8 @@ impl MonitorHost {
                 title_format: &title_format,
                 item_format: &item_format,
                 wic_factory: &self.graphics.wic_factory,
-                acrylic: self.acrylic,
+                material: self.material,
+                glass_tone: self.glass_tone,
                 dpi: self.dpi,
                 layer,
                 scroll: 0,
@@ -3979,7 +4380,7 @@ unsafe fn draw_wallpaper_surface(
     monitor: RectI32,
     cache_width: i32,
     cache_height: i32,
-) -> Result<()> {
+) -> Result<GlassTone> {
     let mut update_offset = POINT::default();
     let context: ID2D1DeviceContext = unsafe { surface.BeginDraw(None, &mut update_offset)? };
     let mut guard = SurfaceDrawGuard {
@@ -4020,6 +4421,7 @@ unsafe fn draw_wallpaper_surface(
         context.Clear(Some(&colorref_to_d2d(catalog.background)));
     }
 
+    let fallback = GlassTone::from_color(colorref_to_material(catalog.background));
     let draw_result = if let Some(entry) = catalog.entry_for(monitor) {
         unsafe {
             draw_wallpaper_image(
@@ -4033,7 +4435,7 @@ unsafe fn draw_wallpaper_surface(
             )
         }
     } else {
-        Ok(())
+        Ok(fallback)
     };
     unsafe {
         context.SetTarget(&target);
@@ -4067,13 +4469,8 @@ unsafe fn draw_wallpaper_surface(
             D2D1_COMPOSITE_MODE_SOURCE_OVER,
         );
     }
-    let end_result = unsafe { guard.finish() };
-    if let Err(_error) = draw_result {
-        #[cfg(debug_assertions)]
-        eprintln!("壁纸缓存使用纯色兜底：{_error}");
-        return end_result;
-    }
-    end_result
+    unsafe { guard.finish()? };
+    Ok(draw_result.unwrap_or(fallback))
 }
 
 unsafe fn draw_wallpaper_image(
@@ -4084,42 +4481,30 @@ unsafe fn draw_wallpaper_image(
     monitor: RectI32,
     cache_width: i32,
     cache_height: i32,
-) -> Result<()> {
+) -> Result<GlassTone> {
     if !entry.path.is_file() {
-        return Ok(());
+        return Ok(GlassTone::from_color(colorref_to_material(
+            catalog.background,
+        )));
     }
-    let path: Vec<u16> = entry
-        .path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let decoder = unsafe {
-        wic_factory.CreateDecoderFromFilename(
-            PCWSTR(path.as_ptr()),
-            None,
-            GENERIC_READ,
-            WICDecodeMetadataCacheOnLoad,
-        )?
-    };
-    let frame = unsafe { decoder.GetFrame(0)? };
-    let converter = unsafe { wic_factory.CreateFormatConverter()? };
-    unsafe {
-        converter.Initialize(
-            &frame,
-            &GUID_WICPixelFormat32bppPBGRA,
-            WICBitmapDitherTypeNone,
-            None,
-            0.0,
-            WICBitmapPaletteTypeCustom,
-        )?;
-    }
+    let converter = unsafe { load_wallpaper_source(wic_factory, entry)? };
     let bitmap = unsafe { context.CreateBitmapFromWicBitmap(&converter, None)? };
     let mut image_width = 0;
     let mut image_height = 0;
-    unsafe { frame.GetSize(&mut image_width, &mut image_height)? };
+    unsafe { converter.GetSize(&mut image_width, &mut image_height)? };
+    let tone = unsafe {
+        sample_wallpaper_source_tone(
+            wic_factory,
+            &converter,
+            catalog,
+            monitor,
+            cache_width,
+            cache_height,
+        )
+    }
+    .unwrap_or_else(|_| GlassTone::from_color(colorref_to_material(catalog.background)));
     if image_width == 0 || image_height == 0 {
-        return Ok(());
+        return Ok(tone);
     }
 
     let full_destination = D2D_RECT_F {
@@ -4162,7 +4547,7 @@ unsafe fn draw_wallpaper_image(
             }
             y += tile_height;
         }
-        return Ok(());
+        return Ok(tone);
     }
 
     let (destination, source) = wallpaper_draw_rects(
@@ -4183,7 +4568,185 @@ unsafe fn draw_wallpaper_image(
             None,
         );
     }
-    Ok(())
+    Ok(tone)
+}
+
+unsafe fn load_wallpaper_source(
+    wic_factory: &IWICImagingFactory,
+    entry: &WallpaperEntry,
+) -> Result<IWICFormatConverter> {
+    let path: Vec<u16> = entry
+        .path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let decoder = unsafe {
+        wic_factory.CreateDecoderFromFilename(
+            PCWSTR(path.as_ptr()),
+            None,
+            GENERIC_READ,
+            WICDecodeMetadataCacheOnLoad,
+        )?
+    };
+    let frame = unsafe { decoder.GetFrame(0)? };
+    let converter = unsafe { wic_factory.CreateFormatConverter()? };
+    unsafe {
+        converter.Initialize(
+            &frame,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
+    }
+    Ok(converter)
+}
+
+/// Uses a transient 16x16 WIC thumbnail of the wallpaper, never a screen
+/// capture or GPU readback. Called only when the shared wallpaper is rebuilt.
+unsafe fn sample_wallpaper_source_tone(
+    factory: &IWICImagingFactory,
+    source: &IWICFormatConverter,
+    catalog: &WallpaperCatalog,
+    monitor: RectI32,
+    cache_width: i32,
+    cache_height: i32,
+) -> Result<GlassTone> {
+    let background = colorref_to_material(catalog.background);
+    let mut width = 0;
+    let mut height = 0;
+    unsafe { source.GetSize(&mut width, &mut height)? };
+    if width == 0 || height == 0 {
+        return Ok(GlassTone::from_color(background));
+    }
+    let bounds = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: cache_width as f32,
+        bottom: cache_height as f32,
+    };
+    let (destination, sample) = wallpaper_draw_rects(
+        catalog.position,
+        width as f32,
+        height as f32,
+        bounds,
+        monitor,
+        catalog.virtual_bounds,
+    );
+    let (sample, coverage) = if catalog.position == DWPOS_TILE {
+        (
+            D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: width as f32,
+                bottom: height as f32,
+            },
+            1.0,
+        )
+    } else {
+        visible_wallpaper_sample(destination, sample, bounds)
+    };
+    if coverage <= 0.0 {
+        return Ok(GlassTone::from_color(background));
+    }
+    let left = (sample.left.floor() as i32).clamp(0, width.min(i32::MAX as u32) as i32 - 1);
+    let top = (sample.top.floor() as i32).clamp(0, height.min(i32::MAX as u32) as i32 - 1);
+    let right = (sample.right.ceil() as i32).clamp(left + 1, width.min(i32::MAX as u32) as i32);
+    let bottom = (sample.bottom.ceil() as i32).clamp(top + 1, height.min(i32::MAX as u32) as i32);
+    unsafe {
+        let clipper = factory.CreateBitmapClipper()?;
+        clipper.Initialize(
+            source,
+            &WICRect {
+                X: left,
+                Y: top,
+                Width: right - left,
+                Height: bottom - top,
+            },
+        )?;
+        let scaler = factory.CreateBitmapScaler()?;
+        scaler.Initialize(&clipper, 16, 16, WICBitmapInterpolationModeFant)?;
+        let mut pixels = [0u8; 16 * 16 * 4];
+        scaler.CopyPixels(std::ptr::null(), 16 * 4, &mut pixels)?;
+        Ok(GlassTone::from_color(wallpaper_sample_mean(
+            &pixels, background, coverage,
+        )))
+    }
+}
+
+unsafe fn cached_wallpaper_tone(
+    factory: &IWICImagingFactory,
+    catalog: &WallpaperCatalog,
+    monitor: RectI32,
+) -> GlassTone {
+    let fallback = GlassTone::from_color(colorref_to_material(catalog.background));
+    let Some(entry) = catalog.entry_for(monitor) else {
+        return fallback;
+    };
+    unsafe {
+        load_wallpaper_source(factory, entry)
+            .and_then(|source| {
+                sample_wallpaper_source_tone(
+                    factory,
+                    &source,
+                    catalog,
+                    monitor,
+                    ((monitor.width() + BACKDROP_DOWNSAMPLE - 1) / BACKDROP_DOWNSAMPLE).max(1),
+                    ((monitor.height() + BACKDROP_DOWNSAMPLE - 1) / BACKDROP_DOWNSAMPLE).max(1),
+                )
+            })
+            .unwrap_or(fallback)
+    }
+}
+
+fn wallpaper_sample_mean(pixels: &[u8], background: Color, coverage: f32) -> Color {
+    let count = pixels.len() / 4;
+    if count == 0 {
+        return background;
+    }
+    let mut channels = [0.0f32; 3];
+    for pixel in pixels.chunks_exact(4) {
+        let remaining = 1.0 - pixel[3] as f32 / 255.0;
+        channels[0] += pixel[2] as f32 / 255.0 + background.r * remaining;
+        channels[1] += pixel[1] as f32 / 255.0 + background.g * remaining;
+        channels[2] += pixel[0] as f32 / 255.0 + background.b * remaining;
+    }
+    let coverage = coverage.clamp(0.0, 1.0);
+    let blend = |mean: f32, base: f32| mean / count as f32 * coverage + base * (1.0 - coverage);
+    Color {
+        r: blend(channels[0], background.r),
+        g: blend(channels[1], background.g),
+        b: blend(channels[2], background.b),
+        a: 1.0,
+    }
+}
+
+fn visible_wallpaper_sample(
+    destination: D2D_RECT_F,
+    source: D2D_RECT_F,
+    bounds: D2D_RECT_F,
+) -> (D2D_RECT_F, f32) {
+    let left = destination.left.max(bounds.left);
+    let top = destination.top.max(bounds.top);
+    let right = destination.right.min(bounds.right);
+    let bottom = destination.bottom.min(bounds.bottom);
+    let dw = (destination.right - destination.left).max(f32::EPSILON);
+    let dh = (destination.bottom - destination.top).max(f32::EPSILON);
+    let sx = (source.right - source.left) / dw;
+    let sy = (source.bottom - source.top) / dh;
+    let coverage = (right - left).max(0.0) * (bottom - top).max(0.0)
+        / ((bounds.right - bounds.left) * (bounds.bottom - bounds.top)).max(f32::EPSILON);
+    (
+        D2D_RECT_F {
+            left: source.left + (left - destination.left) * sx,
+            top: source.top + (top - destination.top) * sy,
+            right: source.left + (right - destination.left) * sx,
+            bottom: source.top + (bottom - destination.top) * sy,
+        },
+        coverage.clamp(0.0, 1.0),
+    )
 }
 
 fn wallpaper_draw_rects(
@@ -4286,6 +4849,103 @@ fn colorref_to_d2d(color: COLORREF) -> D2D1_COLOR_F {
     }
 }
 
+fn colorref_to_material(color: COLORREF) -> Color {
+    Color::rgb8(
+        (color.0 & 0xff) as u8,
+        ((color.0 >> 8) & 0xff) as u8,
+        ((color.0 >> 16) & 0xff) as u8,
+        1.0,
+    )
+}
+
+unsafe fn create_wallpaper_cache(
+    graphics: &GraphicsDevice,
+    catalog: &WallpaperCatalog,
+    bounds: RectI32,
+) -> Result<BackdropVisual> {
+    let cache_width = ((bounds.width() + BACKDROP_DOWNSAMPLE - 1) / BACKDROP_DOWNSAMPLE).max(1);
+    let cache_height = ((bounds.height() + BACKDROP_DOWNSAMPLE - 1) / BACKDROP_DOWNSAMPLE).max(1);
+    let surface = unsafe {
+        graphics.composition.CreateSurface(
+            cache_width as u32,
+            cache_height as u32,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_ALPHA_MODE_PREMULTIPLIED,
+        )?
+    };
+    let tone = unsafe {
+        draw_wallpaper_surface(
+            &surface,
+            &graphics.wic_factory,
+            catalog,
+            bounds,
+            cache_width,
+            cache_height,
+        )?
+    };
+    Ok(BackdropVisual {
+        _surface: surface,
+        tone,
+        scale: Matrix3x2 {
+            M11: bounds.width() as f32 / cache_width as f32,
+            M12: 0.0,
+            M21: 0.0,
+            M22: bounds.height() as f32 / cache_height as f32,
+            M31: 0.0,
+            M32: 0.0,
+        },
+    })
+}
+
+fn material_color(color: Color) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a: color.a,
+    }
+}
+
+/// Only called when drawing a changed chrome surface, never on an idle timer.
+unsafe fn vertical_gradient(
+    context: &ID2D1DeviceContext,
+    height: f32,
+    stops: &[(f32, f32)],
+) -> Result<ID2D1LinearGradientBrush> {
+    unsafe { vertical_color_gradient(context, height, Color::white(1.0), stops) }
+}
+
+unsafe fn vertical_color_gradient(
+    context: &ID2D1DeviceContext,
+    height: f32,
+    color: Color,
+    stops: &[(f32, f32)],
+) -> Result<ID2D1LinearGradientBrush> {
+    let target: ID2D1RenderTarget = context.cast()?;
+    let stops: Vec<_> = stops
+        .iter()
+        .map(|&(position, alpha)| D2D1_GRADIENT_STOP {
+            position,
+            color: material_color(Color { a: alpha, ..color }),
+        })
+        .collect();
+    unsafe {
+        let collection =
+            target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        target.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 { X: 0.0, Y: 0.0 },
+                endPoint: Vector2 {
+                    X: 0.0,
+                    Y: height.max(1.0),
+                },
+            },
+            None,
+            &collection,
+        )
+    }
+}
+
 unsafe fn draw_box_surface(
     surface: &IDCompositionSurface,
     width: i32,
@@ -4339,41 +4999,18 @@ unsafe fn draw_box_surface(
         return result.and(end_result);
     }
 
-    let body_color = if draw.acrylic {
-        D2D1_COLOR_F {
-            r: 39.0 / 255.0,
-            g: 49.0 / 255.0,
-            b: 61.0 / 255.0,
-            a: 0.60,
-        }
-    } else {
-        D2D1_COLOR_F {
-            r: 39.0 / 255.0,
-            g: 49.0 / 255.0,
-            b: 61.0 / 255.0,
-            a: 1.0,
-        }
-    };
+    let palette = draw.palette();
+    let body_color = material_color(palette.body);
     let body = with_context(
         unsafe { context.CreateSolidColorBrush(&body_color, None) },
         "创建主体画刷",
     )?;
-    let header_color = D2D1_COLOR_F {
-        r: 1.0,
-        g: 1.0,
-        b: 1.0,
-        a: 56.0 / 255.0,
-    };
+    let header_color = material_color(palette.header);
     let header = with_context(
         unsafe { context.CreateSolidColorBrush(&header_color, None) },
         "创建标题栏画刷",
     )?;
-    let border_color = D2D1_COLOR_F {
-        r: 1.0,
-        g: 1.0,
-        b: 1.0,
-        a: 130.0 / 255.0,
-    };
+    let border_color = material_color(palette.border);
     let border = with_context(
         unsafe { context.CreateSolidColorBrush(&border_color, None) },
         "创建边框画刷",
@@ -4393,17 +5030,7 @@ unsafe fn draw_box_surface(
         "创建强调色画刷",
     )?;
     let text = with_context(
-        unsafe {
-            context.CreateSolidColorBrush(
-                &D2D1_COLOR_F {
-                    r: 0.97,
-                    g: 0.98,
-                    b: 1.0,
-                    a: 1.0,
-                },
-                None,
-            )
-        },
+        unsafe { context.CreateSolidColorBrush(&material_color(palette.primary_ink), None) },
         "创建文字画刷",
     )?;
 
@@ -4416,6 +5043,7 @@ unsafe fn draw_box_surface(
     let text_left = dip_to_px(32, draw.dpi) as f32;
     let text_right_inset = dip_to_px(74, draw.dpi) as f32;
     let text_vertical_inset = dip_to_px(4, draw.dpi) as f32;
+    let captions = MaterialTextPainter::new(&context, draw)?;
 
     let outer = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
@@ -4428,7 +5056,25 @@ unsafe fn draw_box_surface(
         radiusY: (corner_radius - 0.5).max(0.0),
     };
     unsafe {
-        context.FillRoundedRectangle(&outer, &body);
+        if draw.material == MaterialStyle::LiquidGlass {
+            // One shared background, separate tint regions. The header is not
+            // another acrylic layer and does not inherit the content tint.
+            if height as f32 > header_height {
+                context.PushAxisAlignedClip(
+                    &D2D_RECT_F {
+                        left: 0.0,
+                        top: header_height,
+                        right: width as f32,
+                        bottom: height as f32,
+                    },
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                context.FillRoundedRectangle(&outer, &body);
+                context.PopAxisAlignedClip();
+            }
+        } else {
+            context.FillRoundedRectangle(&outer, &body);
+        }
         // Clip the full rounded card to the header. Its lower edge stays square
         // when expanded; when collapsed it shares the card's bottom corners.
         context.PushAxisAlignedClip(
@@ -4442,6 +5088,14 @@ unsafe fn draw_box_surface(
         );
         context.FillRoundedRectangle(&outer, &header);
         context.PopAxisAlignedClip();
+        if palette.top_sheen > 0.0 {
+            let sheen = vertical_gradient(
+                &context,
+                header_height,
+                &[(0.0, palette.top_sheen), (0.48, 0.012), (1.0, 0.0)],
+            )?;
+            context.FillRoundedRectangle(&outer, &sheen);
+        }
         context.FillEllipse(
             &D2D1_ELLIPSE {
                 point: Vector2 { X: dot_x, Y: dot_y },
@@ -4450,20 +5104,17 @@ unsafe fn draw_box_surface(
             },
             &accent,
         );
-        let utf16: Vec<u16> = box_config.display_name().encode_utf16().collect();
-        context.DrawText(
-            &utf16,
+        captions.draw(
             draw.title_format,
-            &D2D_RECT_F {
+            &text,
+            box_config.display_name(),
+            D2D_RECT_F {
                 left: text_left,
                 top: text_vertical_inset,
                 right: width as f32 - text_right_inset,
                 bottom: header_height - text_vertical_inset,
             },
-            &text,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            DWRITE_MEASURING_MODE_NATURAL,
-        );
+        )?;
         draw_box_content(
             &context,
             box_config,
@@ -4473,7 +5124,7 @@ unsafe fn draw_box_surface(
             width,
             height,
         )?;
-        draw_header_buttons(&context, width, box_config.is_collapsed, draw.dpi)?;
+        draw_header_buttons(&context, width, box_config.is_collapsed, draw.dpi, palette)?;
         if !box_config.is_collapsed && height > dip_to_px(HEADER_HEIGHT_DIP, draw.dpi) {
             let edge = dip_to_px(5, draw.dpi) as f32;
             let step = dip_to_px(5, draw.dpi) as f32;
@@ -4496,7 +5147,22 @@ unsafe fn draw_box_surface(
             }
         }
         // Single physical-pixel outline is always last: no child covers it.
-        context.DrawRoundedRectangle(&outer, &border, border_width, None);
+        if draw.material == MaterialStyle::LiquidGlass {
+            let rim = vertical_color_gradient(
+                &context,
+                height as f32,
+                palette.border,
+                &[
+                    (0.0, palette.rim_top),
+                    (0.16, 0.095),
+                    (0.65, 0.045),
+                    (1.0, palette.rim_bottom),
+                ],
+            )?;
+            context.DrawRoundedRectangle(&outer, &rim, border_width, None);
+        } else {
+            context.DrawRoundedRectangle(&outer, &border, border_width, None);
+        }
         with_context(draw_guard.finish(), "提交 DComp surface")?;
     }
     Ok(())
@@ -4516,38 +5182,14 @@ unsafe fn draw_box_content(
     }
 
     let text_brush = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 0.97,
-                g: 0.98,
-                b: 1.0,
-                a: 1.0,
-            },
-            None,
-        )?
+        context.CreateSolidColorBrush(&material_color(draw.palette().primary_ink), None)?
     };
     let secondary_brush = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 0.80,
-                g: 0.86,
-                b: 0.94,
-                a: 0.92,
-            },
-            None,
-        )?
+        context.CreateSolidColorBrush(&material_color(draw.palette().secondary_ink), None)?
     };
-    let active_tab_brush = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 0.24,
-                g: 0.70,
-                b: 1.0,
-                a: 0.25,
-            },
-            None,
-        )?
-    };
+    let captions = MaterialTextPainter::new(context, draw)?;
+    let active_tab_brush =
+        unsafe { context.CreateSolidColorBrush(&material_color(draw.palette().tab_fill), None)? };
     let fallback_brush = unsafe {
         context.CreateSolidColorBrush(
             &D2D1_COLOR_F {
@@ -4568,15 +5210,7 @@ unsafe fn draw_box_content(
     };
     if tab_height > 0 && draw.layer != BoxSurfaceLayer::Items {
         let strip_brush = unsafe {
-            context.CreateSolidColorBrush(
-                &D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 26.0 / 255.0,
-                },
-                None,
-            )?
+            context.CreateSolidColorBrush(&material_color(draw.palette().tab_strip), None)?
         };
         unsafe {
             context.FillRectangle(
@@ -4616,8 +5250,7 @@ unsafe fn draw_box_content(
                     );
                 }
             }
-            draw_centered_text(
-                context,
+            captions.draw(
                 draw.item_format,
                 if index == active_tab {
                     &text_brush
@@ -4626,7 +5259,7 @@ unsafe fn draw_box_content(
                 },
                 tab.display_name(),
                 rect,
-            );
+            )?;
         }
     }
 
@@ -4649,26 +5282,10 @@ unsafe fn draw_box_content(
         None
     };
     let selected_fill = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 96.0 / 255.0,
-                g: 205.0 / 255.0,
-                b: 1.0,
-                a: 77.0 / 255.0,
-            },
-            None,
-        )?
+        context.CreateSolidColorBrush(&material_color(draw.palette().selection_fill), None)?
     };
     let selected_border = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 139.0 / 255.0,
-                g: 218.0 / 255.0,
-                b: 1.0,
-                a: 0.8,
-            },
-            None,
-        )?
+        context.CreateSolidColorBrush(&material_color(draw.palette().selection_border), None)?
     };
     unsafe {
         context.PushAxisAlignedClip(&as_d2d_rect(viewport), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -4743,8 +5360,7 @@ unsafe fn draw_box_content(
                 DWRITE_TEXT_ALIGNMENT_CENTER
             });
         }
-        draw_centered_text(
-            context,
+        captions.draw(
             name_format,
             &text_brush,
             &item.display_name,
@@ -4778,7 +5394,7 @@ unsafe fn draw_box_content(
                     (icon_top + icon_size + dip_to_px(24, draw.dpi)) as f32
                 },
             },
-        );
+        )?;
         if let Some(format) = &detail_format {
             let (modified, size) = if box_config.view_mode == 5 {
                 let left = icon_left + icon_size + dip_to_px(8, draw.dpi);
@@ -4813,20 +5429,18 @@ unsafe fn draw_box_content(
                 )
             };
             if box_config.view_mode == 5 || tile_width > dip_to_px(300, draw.dpi) {
-                draw_centered_text(
-                    context,
+                captions.draw(
                     format,
                     &secondary_brush,
                     item.modified_text.as_deref().unwrap_or(""),
                     as_d2d_rect(modified),
-                );
-                draw_centered_text(
-                    context,
+                )?;
+                captions.draw(
                     format,
                     &secondary_brush,
                     item.size_text.as_deref().unwrap_or(""),
                     as_d2d_rect(size),
-                );
+                )?;
             }
         }
     }
@@ -4861,6 +5475,91 @@ unsafe fn draw_box_content(
         }
     }
     Ok(())
+}
+
+/// A sub-DIP glyph contour, not a caption plate. The same layout is reused for
+/// all four edge passes. No effects, extra surfaces, sampling or idle work.
+struct MaterialTextPainter<'a> {
+    context: &'a ID2D1DeviceContext,
+    factory: &'a IDWriteFactory,
+    shadow: Option<windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush>,
+    dpi: u32,
+}
+
+fn text_shadow_offsets(dpi: u32) -> [Vector2; 4] {
+    let radius = 0.60 * dpi.max(1) as f32 / 96.0;
+    [
+        Vector2 { X: -radius, Y: 0.0 },
+        Vector2 { X: radius, Y: 0.0 },
+        Vector2 { X: 0.0, Y: -radius },
+        Vector2 { X: 0.0, Y: radius },
+    ]
+}
+
+impl<'a> MaterialTextPainter<'a> {
+    fn new(context: &'a ID2D1DeviceContext, draw: &BoxDrawContext<'a>) -> Result<Self> {
+        let color = draw.palette().text_shadow;
+        let shadow = if color.a > 0.0 {
+            Some(unsafe { context.CreateSolidColorBrush(&material_color(color), None)? })
+        } else {
+            None
+        };
+        Ok(Self {
+            context,
+            factory: draw.text_factory,
+            shadow,
+            dpi: draw.dpi,
+        })
+    }
+
+    fn draw(
+        &self,
+        format: &IDWriteTextFormat,
+        ink: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        text: &str,
+        rect: D2D_RECT_F,
+    ) -> Result<()> {
+        let Some(shadow) = &self.shadow else {
+            draw_centered_text(self.context, format, ink, text, rect);
+            return Ok(());
+        };
+        if text.is_empty() || rect.right <= rect.left || rect.bottom <= rect.top {
+            return Ok(());
+        }
+        let utf16: Vec<_> = text.encode_utf16().collect();
+        unsafe {
+            let layout = self.factory.CreateTextLayout(
+                &utf16,
+                format,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )?;
+            self.context
+                .PushAxisAlignedClip(&rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for offset in text_shadow_offsets(self.dpi) {
+                self.context.DrawTextLayout(
+                    Vector2 {
+                        X: rect.left + offset.X,
+                        Y: rect.top + offset.Y,
+                    },
+                    &layout,
+                    shadow,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+            self.context.DrawTextLayout(
+                Vector2 {
+                    X: rect.left,
+                    Y: rect.top,
+                },
+                &layout,
+                ink,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            self.context.PopAxisAlignedClip();
+        }
+        Ok(())
+    }
 }
 
 fn draw_centered_text(
@@ -4929,39 +5628,17 @@ unsafe fn draw_header_buttons(
     width: i32,
     collapsed: bool,
     dpi: u32,
+    palette: Palette,
 ) -> Result<()> {
-    let fill = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 1.0,
-                g: 1.0,
-                b: 1.0,
-                a: 20.0 / 255.0,
-            },
-            None,
-        )?
-    };
-    let edge = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 1.0,
-                g: 1.0,
-                b: 1.0,
-                a: 36.0 / 255.0,
-            },
-            None,
-        )?
-    };
-    let ink = unsafe {
-        context.CreateSolidColorBrush(
-            &D2D1_COLOR_F {
-                r: 0.79,
-                g: 0.79,
-                b: 0.79,
-                a: 1.0,
-            },
-            None,
-        )?
+    let fill =
+        unsafe { context.CreateSolidColorBrush(&material_color(palette.button_fill), None)? };
+    let edge =
+        unsafe { context.CreateSolidColorBrush(&material_color(palette.button_border), None)? };
+    let ink = unsafe { context.CreateSolidColorBrush(&material_color(palette.button_ink), None)? };
+    let shadow = if palette.text_shadow.a > 0.0 {
+        Some(unsafe { context.CreateSolidColorBrush(&material_color(palette.text_shadow), None)? })
+    } else {
+        None
     };
     let s = dpi as f32 / 96.0;
     for (index, r) in [
@@ -4981,59 +5658,84 @@ unsafe fn draw_header_buttons(
         unsafe {
             context.FillRoundedRectangle(&rr, &fill);
             context.DrawRoundedRectangle(&rr, &edge, s, None);
-            if index == 0 {
-                let direction = if collapsed { 1.0 } else { -1.0 };
-                context.DrawLine(
-                    Vector2 {
-                        X: cx - 6.0 * s,
-                        Y: cy - 2.5 * s * direction,
-                    },
-                    Vector2 {
-                        X: cx,
-                        Y: cy + 2.5 * s * direction,
-                    },
-                    &ink,
-                    1.8 * s,
-                    None,
-                );
-                context.DrawLine(
-                    Vector2 {
-                        X: cx,
-                        Y: cy + 2.5 * s * direction,
-                    },
-                    Vector2 {
-                        X: cx + 6.0 * s,
-                        Y: cy - 2.5 * s * direction,
-                    },
-                    &ink,
-                    1.8 * s,
-                    None,
-                );
-            } else {
-                context.DrawEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 { X: cx, Y: cy },
-                        radiusX: 7.0 * s,
-                        radiusY: 4.5 * s,
-                    },
-                    &ink,
-                    1.4 * s,
-                    None,
-                );
-                context.DrawEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 { X: cx, Y: cy },
-                        radiusX: 2.0 * s,
-                        radiusY: 2.0 * s,
-                    },
-                    &ink,
-                    1.4 * s,
-                    None,
-                );
+            let glyph = HeaderGlyph {
+                index,
+                cx,
+                cy,
+                scale: s,
+                collapsed,
+            };
+            if let Some(shadow) = &shadow {
+                glyph.draw(context, shadow, 1.0 * s);
             }
+            glyph.draw(context, &ink, 0.0);
         }
     }
     Ok(())
+}
+
+struct HeaderGlyph {
+    index: usize,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    collapsed: bool,
+}
+
+impl HeaderGlyph {
+    unsafe fn draw(
+        &self,
+        context: &ID2D1DeviceContext,
+        ink: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        extra_stroke: f32,
+    ) {
+        let s = self.scale;
+        unsafe {
+            if self.index == 0 {
+                let direction = if self.collapsed { 1.0 } else { -1.0 };
+                let middle = Vector2 {
+                    X: self.cx,
+                    Y: self.cy + 2.5 * s * direction,
+                };
+                context.DrawLine(
+                    Vector2 {
+                        X: self.cx - 6.0 * s,
+                        Y: self.cy - 2.5 * s * direction,
+                    },
+                    middle,
+                    ink,
+                    1.8 * s + extra_stroke,
+                    None,
+                );
+                context.DrawLine(
+                    middle,
+                    Vector2 {
+                        X: self.cx + 6.0 * s,
+                        Y: self.cy - 2.5 * s * direction,
+                    },
+                    ink,
+                    1.8 * s + extra_stroke,
+                    None,
+                );
+            } else {
+                for (x, y) in [(7.0, 4.5), (2.0, 2.0)] {
+                    context.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: Vector2 {
+                                X: self.cx,
+                                Y: self.cy,
+                            },
+                            radiusX: x * s,
+                            radiusY: y * s,
+                        },
+                        ink,
+                        1.4 * s + extra_stroke,
+                        None,
+                    );
+                }
+            }
+        }
+    }
 }
 
 unsafe fn desktop_def_view() -> Option<HWND> {
@@ -5328,6 +6030,24 @@ unsafe fn create_shell_listener(instance: HINSTANCE) -> Result<HWND> {
     }
 }
 
+pub(super) fn request_display_rebuild() {
+    let listener = SHELL_LISTENER.with(|slot| HWND(slot.get() as *mut _));
+    if !listener.is_invalid() {
+        unsafe {
+            let _ = PostMessageW(Some(listener), RECONFIGURE_DISPLAYS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+pub(super) fn request_desktop_refresh() {
+    let listener = SHELL_LISTENER.with(|slot| HWND(slot.get() as *mut _));
+    if !listener.is_invalid() {
+        unsafe {
+            let _ = PostMessageW(Some(listener), RESTORE_DESKTOP_LAYER, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 unsafe fn register_window_class(instance: HINSTANCE) -> Result<()> {
     let class = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -5355,6 +6075,7 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let _pixels = desktop_host::PhysicalPixels::enter();
     if message == WM_NCCREATE {
         let create = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
@@ -5378,6 +6099,24 @@ unsafe extern "system" fn window_proc(
                 if let Err(error) = apply_ole_drop() {
                     eprintln!("接收文件失败：{error}");
                 }
+            }
+        }
+        return LRESULT(0);
+    }
+    if message == RESTORE_DESKTOP_LAYER {
+        if !dialogs::active() && HOST_DISPATCH_DEPTH.with(|depth| depth.get() == 0) {
+            try_reattach_all_hosts();
+        }
+        // Refresh immediately, then settle Explorer's Z-order transition once.
+        // It is event-driven and never becomes a periodic idle polling timer.
+        unsafe { SetTimer(Some(hwnd), DESKTOP_LAYER_TIMER_ID, 100, None) };
+        return LRESULT(0);
+    }
+    if message == WM_TIMER && wparam.0 == DESKTOP_LAYER_TIMER_ID {
+        if !dialogs::active() && HOST_DISPATCH_DEPTH.with(|depth| depth.get() == 0) {
+            let _ = unsafe { KillTimer(Some(hwnd), DESKTOP_LAYER_TIMER_ID) };
+            if !try_reattach_all_hosts() {
+                unsafe { SetTimer(Some(hwnd), SHELL_RETRY_TIMER_ID, 1000, None) };
             }
         }
         return LRESULT(0);
@@ -5419,18 +6158,23 @@ unsafe extern "system" fn window_proc(
             WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE,
         };
         let listener = SHELL_LISTENER.with(|slot| HWND(slot.get() as *mut _));
-        if (hwnd == listener
+        if hwnd == listener
             && matches!(
                 message,
                 WM_DISPLAYCHANGE | WM_SETTINGCHANGE | RECONFIGURE_DISPLAYS
-            ))
-            || message == WM_DPICHANGED
+            )
         {
             if !listener.is_invalid() {
                 unsafe {
                     SetTimer(Some(listener), DISPLAY_TIMER_ID, 250, None);
                 }
             }
+            return LRESULT(0);
+        }
+        if message == WM_DPICHANGED {
+            // Attaching to/from Explorer changes HWND awareness, not the
+            // monitor's scale. The separate hidden DPI watcher owns real scale
+            // notifications; rebuilding here would repeatedly undo edge docking.
             return LRESULT(0);
         }
         if message == WM_TIMER && wparam.0 == DISPLAY_TIMER_ID {
@@ -5533,6 +6277,7 @@ unsafe extern "system" fn window_proc(
     if host_ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     }
+    let _dispatch = HostDispatchGuard::enter();
     let host = unsafe { &mut *host_ptr };
     let x = lparam.0 as i16 as i32;
     let y = (lparam.0 >> 16) as i16 as i32;
@@ -5643,7 +6388,13 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
+            // Explorer owns the desktop layer, but not the application's
+            // lifetime. Keep the model and rebuild lost composition targets.
+            host.hwnd = HWND::default();
+            let listener = SHELL_LISTENER.with(|slot| HWND(slot.get() as *mut _));
+            if !listener.is_invalid() {
+                unsafe { SetTimer(Some(listener), DISPLAY_TIMER_ID, 250, None) };
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
@@ -5860,7 +6611,7 @@ unsafe fn handle_tray_command(owner: HWND, command: i32) -> Result<()> {
                 }
             }
         }
-        200 | 201 => {
+        200 | 201 | 207 => {
             if let Some(pointer) = pointers.first() {
                 unsafe {
                     (&mut **pointer).apply_setting(command)?;
@@ -5873,9 +6624,13 @@ unsafe fn handle_tray_command(owner: HWND, command: i32) -> Result<()> {
 }
 
 fn try_reattach_all_hosts() -> bool {
-    if !ENABLE_DESKTOP_PARENT {
-        return true;
-    }
+    let desktop = match unsafe { desktop_host::find() } {
+        Ok(desktop) => desktop,
+        Err(error) => {
+            eprintln!("恢复桌面层失败：{error}");
+            return false;
+        }
+    };
     MONITOR_HOSTS.with(|registry| {
         let mut all_attached = true;
         for pointer in registry.borrow().iter().copied() {
@@ -5883,10 +6638,21 @@ fn try_reattach_all_hosts() -> bool {
                 continue;
             }
             let host = unsafe { &mut *pointer };
-            if !host.desktop_attached {
-                let _ = unsafe { host.reattach_to_desktop_host() };
+            if !unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(host.hwnd)).as_bool()
+            } || host
+                .live_backdrop
+                .as_ref()
+                .is_some_and(|layer| !layer.borrow().is_window())
+            {
+                REBUILD_REQUESTED.with(|v| v.set(true));
+                all_attached = false;
+                continue;
             }
-            all_attached &= host.desktop_attached;
+            let attached = unsafe { host.reattach_to_desktop_host(desktop) }.is_ok()
+                && (host.desktop_attached
+                    || host.boxes.iter().any(|item| item.edge_dock.is_some()));
+            all_attached &= attached;
         }
         all_attached
     })
@@ -6100,7 +6866,7 @@ unsafe fn rebuild_display_hosts(
         return Ok(());
     };
     let settings = HostSettings {
-        acrylic: first.acrylic,
+        material: first.material,
         live_acrylic: first.live_acrylic && live_runtime.is_some(),
         acrylic_blur_radius: first.acrylic_blur_radius,
         box_snap: first.box_snap,
@@ -6113,16 +6879,12 @@ unsafe fn rebuild_display_hosts(
         }
     }
     let grouped = group_boxes_by_monitor(snapshot_boxes(), &monitors);
-    let wallpaper = if settings.acrylic {
+    let wallpaper = if settings.material.is_translucent() {
         unsafe { WallpaperCatalog::load(&monitors).ok() }
     } else {
         None
     };
-    let desktop = if ENABLE_DESKTOP_PARENT {
-        unsafe { find_desktop_host()? }
-    } else {
-        HWND::default()
-    };
+    let desktop = unsafe { desktop_host::find()? };
     // Build the replacement before retiring old HWNDs: failure keeps the
     // original graph and registrations intact. New HWNDs read fresh DPI.
     let mut replacements = Vec::with_capacity(monitors.len());
@@ -6482,88 +7244,96 @@ fn with_context<T>(result: Result<T>, operation: &str) -> Result<T> {
     })
 }
 
-unsafe fn find_desktop_host() -> Result<HWND> {
-    let progman = unsafe { find_progman().ok() };
-    if let Some(progman) = progman {
-        if let Ok(def_view) =
-            unsafe { FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
-        {
-            if !def_view.is_invalid() {
-                if let Ok(parent) = unsafe { GetParent(def_view) } {
-                    return Ok(parent);
-                }
-            }
-        }
-    }
-
-    struct SearchState {
-        found: HWND,
-    }
-    unsafe extern "system" fn callback(hwnd: HWND, data: LPARAM) -> BOOL {
-        let state = unsafe { &mut *(data.0 as *mut SearchState) };
-        if let Ok(def_view) =
-            unsafe { FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
-        {
-            if !def_view.is_invalid() {
-                state.found = hwnd;
-                return BOOL(0);
-            }
-        }
-        BOOL(1)
-    }
-    let mut state = SearchState {
-        found: HWND::default(),
-    };
-    unsafe { EnumWindows(Some(callback), LPARAM(&mut state as *mut _ as isize))? };
-    if !state.found.is_invalid() {
-        Ok(state.found)
-    } else if let Some(progman) = progman {
-        Ok(progman)
-    } else {
-        // Explorer 冷启动、更新或重启期间桌面宿主可能暂时不存在。
-        // 返回空 HWND，让每屏宿主先作为顶层无激活窗口显示；收到
-        // TaskbarCreated 后再无闪烁地改挂到真实桌面宿主。
-        Ok(HWND::default())
-    }
-}
-
-unsafe fn find_progman() -> Result<HWND> {
-    if let Ok(progman) = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) } {
-        if !progman.is_invalid() {
-            return Ok(progman);
-        }
-    }
-
-    struct SearchState {
-        found: HWND,
-    }
-    unsafe extern "system" fn callback(hwnd: HWND, data: LPARAM) -> BOOL {
-        let state = unsafe { &mut *(data.0 as *mut SearchState) };
-        let mut class_name = [0u16; 64];
-        let length = unsafe { GetClassNameW(hwnd, &mut class_name) };
-        if length > 0 && String::from_utf16_lossy(&class_name[..length as usize]) == "Progman" {
-            state.found = hwnd;
-            return BOOL(0);
-        }
-        BOOL(1)
-    }
-
-    let mut state = SearchState {
-        found: HWND::default(),
-    };
-    unsafe { EnumWindows(Some(callback), LPARAM(&mut state as *mut _ as isize))? };
-    if state.found.is_invalid() {
-        Err(windows::core::Error::new(
-            HRESULT(0x80004005u32 as i32),
-            "没有找到 Windows 桌面宿主 Progman",
-        ))
-    } else {
-        Ok(state.found)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wallpaper_tone_sample_composites_alpha_and_letterboxing() {
+        use crate::theme::{Color, GlassTone};
+        let black = Color::rgb8(0, 0, 0, 1.0);
+        let white = Color::white(1.0);
+        assert_eq!(
+            GlassTone::from_color(super::wallpaper_sample_mean(
+                &[255, 255, 255, 255],
+                black,
+                1.0
+            )),
+            GlassTone::Light
+        );
+        assert_eq!(
+            GlassTone::from_color(super::wallpaper_sample_mean(&[0, 0, 0, 0], white, 1.0)),
+            GlassTone::Light
+        );
+        assert_eq!(
+            GlassTone::from_color(super::wallpaper_sample_mean(
+                &[255, 255, 255, 255],
+                black,
+                0.10
+            )),
+            GlassTone::Dark
+        );
+        assert_eq!(super::wallpaper_sample_mean(&[], white, 1.0), white);
+    }
+
+    #[test]
+    fn wallpaper_tone_uses_visible_crop_and_weights_letterbox_area() {
+        use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+        let bounds = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: 100.0,
+            bottom: 100.0,
+        };
+        let source = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: 400.0,
+            bottom: 200.0,
+        };
+        let oversized = D2D_RECT_F {
+            left: -50.0,
+            top: 0.0,
+            right: 150.0,
+            bottom: 100.0,
+        };
+        let (crop, coverage) = super::visible_wallpaper_sample(oversized, source, bounds);
+        assert_eq!(crop.left, 100.0);
+        assert_eq!(crop.right, 300.0);
+        assert_eq!(coverage, 1.0);
+        let fit = D2D_RECT_F {
+            left: 0.0,
+            top: 25.0,
+            right: 100.0,
+            bottom: 75.0,
+        };
+        let (_, coverage) = super::visible_wallpaper_sample(fit, source, bounds);
+        assert_eq!(coverage, 0.5);
+    }
+
+    #[test]
+    fn glyph_shadow_is_symmetric_and_sub_dip_at_each_scale() {
+        for dpi in [96, 120, 144, 192] {
+            let offsets = super::text_shadow_offsets(dpi);
+            let radius = 0.61 * dpi as f32 / 96.0;
+            assert!(
+                offsets
+                    .iter()
+                    .all(|p| p.X.abs() < radius && p.Y.abs() < radius)
+            );
+            assert!(offsets.iter().map(|p| p.X).sum::<f32>().abs() < 0.000001);
+            assert!(offsets.iter().map(|p| p.Y).sum::<f32>().abs() < 0.000001);
+        }
+    }
+
+    #[test]
+    fn glyph_shadow_scales_fractionally_instead_of_rounding_to_dip_blocks() {
+        let one = super::text_shadow_offsets(96)[1].X;
+        let one_half = super::text_shadow_offsets(144)[1].X;
+        let two = super::text_shadow_offsets(192)[1].X;
+        assert!((one - 0.60).abs() < 0.000001);
+        assert!((one_half - 0.90).abs() < 0.000001);
+        assert!((two - 1.20).abs() < 0.000001);
+    }
+
     #[test]
     fn icon_cache_evicts_only_the_least_recently_used_entry() {
         let mut cache = super::IconCache::default();
