@@ -6,7 +6,7 @@
   #error ReleaseDir must point to the output directory.
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.3.3"
+  #define AppVersion "0.3.9"
 #endif
 #define AppExe "DesktopBox-Slint-Preview.exe"
 

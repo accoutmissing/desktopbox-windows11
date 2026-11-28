@@ -19,17 +19,18 @@ export struct TabLabel { name: string, x: float, width: float }
 component HeaderButton inherits Rectangle {
     in property <int> kind;
     in property <bool> collapsed;
+    in property <bool> active: false;
     in property <string> hint;
     callback activated;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    background: touch.pressed ? #ffffff25 : touch.has-hover ? #ffffff18 : #ffffff0b;
-    border-width: 1px;
-    border-color: #ffffff18;
-    animate background { duration: 100ms; }
-    if (root.kind == 0): Text { text: "⋯"; color: #dce4ed; font-family: "Segoe UI Symbol"; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
-    if (root.kind > 0): Image { x: 3px; y: 3px; width: 18px; height: 18px; source: root.kind == 2 ? @image-url("assets/eye.svg") : root.collapsed ? @image-url("assets/chevron-down.svg") : @image-url("assets/chevron-up.svg"); }
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: root.active ? (touch.pressed ? #ffffff3d : #ffffff2b) : touch.pressed ? #ffffff28 : touch.has-hover ? #ffffff18 : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: #ffffff40;
+    animate background { duration: 120ms; }
+    if (root.kind == 0): Text { text: "⋯"; color: #f5f5f7d8; font-family: "Segoe UI Symbol"; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
+    if (root.kind > 0): Image { x: 4px; y: 4px; width: 18px; height: 18px; opacity: 0.88; source: root.kind == 2 ? @image-url("assets/eye.svg") : root.collapsed ? @image-url("assets/chevron-down.svg") : @image-url("assets/chevron-up.svg"); }
     touch := TouchArea { clicked => { root.activated(); } }
 }
 
@@ -56,6 +57,8 @@ export component DesktopBox inherits Window {
     in property <int> active-tab: 0;
     in property <float> content-height: 260;
     in property <float> scroll-offset: 0;
+    in property <float> scroll-maximum: 0;
+    out property <bool> scrollbar-visible: !root.collapsed && root.scroll-maximum > 0;
     in-out property <float> tab-progress: 1;
     in property <bool> animate-tabs: false;
     in property <int> tab-direction: 1;
@@ -76,13 +79,15 @@ export component DesktopBox inherits Window {
     callback select-tab(int);
     callback file-click(int, bool, bool);
     callback file-open(int);
+    callback file-context-menu(int);
+    callback file-drag-start(int);
     callback rename(string, int);
     callback drag-pointer(int);
     callback resize-pointer(int, int);
     callback scroll(float);
     callback content-pointer(int, float, float, bool);
 
-    private property <color> body-color: root.material == 0 ? #27313d99 : root.material == 1 ? #1b233449 : #27313d;
+    private property <color> body-color: root.material == 0 ? #1e1e2282 : root.material == 1 ? #1e1e223d : #202022;
     private property <float> content-top: root.tabs.length > 0 ? 72 : 44;
     init => { focus.focus(); }
 
@@ -100,6 +105,8 @@ export component DesktopBox inherits Window {
                 root.ctrl-down = event.modifiers.control;
                 root.shift-down = event.modifiers.shift;
                 if (event.text == Key.Escape) { root.command(4); return accept; }
+                if (event.text == Key.Return) { root.command(22); return accept; }
+                if (event.text == Key.Delete) { root.command(23); return accept; }
                 if (event.text == "a" && event.modifiers.control) { root.command(20); return accept; }
                 return reject;
             }
@@ -110,7 +117,7 @@ export component DesktopBox inherits Window {
         panel := Rectangle {
             width: parent.width;
             height: parent.height;
-            border-radius: 14px;
+            border-radius: 16px;
             background: root.body-color;
             clip: true;
             Rectangle {
@@ -118,7 +125,7 @@ export component DesktopBox inherits Window {
                 y: 0px;
                 height: 44px;
                 width: parent.width;
-                background: root.material == 1 ? #ffffff12 : #ffffff38;
+                background: transparent;
                 header-touch := TouchArea {
                     pointer-event(event) => {
                         if (event.button == PointerEventButton.left) { root.drag-pointer(event.kind == PointerEventKind.down ? 0 : event.kind == PointerEventKind.up ? 2 : 1); }
@@ -126,30 +133,30 @@ export component DesktopBox inherits Window {
                     }
                     moved => { if (self.pressed) { root.drag-pointer(1); } }
                 }
-                Rectangle { x: 14px; y: 18px; width: 9px; height: 9px; border-radius: 5px; background: #60cdff; }
-                Text { x: 33px; width: parent.width - 136px; height: 44px; text: root.box-name; font-size: 13px; font-weight: 600; color: #f7faff; vertical-alignment: center; overflow: elide; }
-                HeaderButton { x: parent.width - 98px; y: 10px; kind: 0; hint: "管理与设置"; activated => { root.command(0); } }
-                HeaderButton { x: parent.width - 68px; y: 10px; kind: 1; collapsed: root.collapsed; hint: "展开 / 收缩"; activated => { root.command(1); } }
-                HeaderButton { x: parent.width - 38px; y: 10px; kind: 2; hint: "桌面图标开关待迁移"; activated => { root.command(2); } }
+                Text { x: 16px; width: parent.width - 118px; height: 44px; text: root.box-name; font-size: 13px; font-weight: 600; color: #f5f5f7; vertical-alignment: center; overflow: elide; }
+                HeaderButton { x: parent.width - 102px; y: 9px; kind: 0; hint: "管理与设置"; activated => { root.command(0); } }
+                HeaderButton { x: parent.width - 70px; y: 9px; kind: 1; collapsed: root.collapsed; hint: "展开 / 收缩"; activated => { root.command(1); } }
+                HeaderButton { x: parent.width - 38px; y: 9px; kind: 2; active: root.icons-hidden; hint: root.icons-hidden ? "显示桌面图标" : "隐藏桌面图标"; activated => { root.command(2); } }
             }
             if (!root.collapsed && root.tabs.length > 0): Rectangle {
                 y: 44px;
                 height: 28px;
                 width: parent.width;
-                background: #ffffff0b;
+                background: transparent;
+                Rectangle { y: parent.height - 1px; height: 1px; width: parent.width - 24px; x: 12px; background: #ffffff10; }
                 for tab[index] in root.tabs: Rectangle {
                     x: tab.x * 1px;
                     y: 3px;
                     width: tab.width * 1px;
                     height: 22px;
-                    border-radius: 6px;
-                    background: index == root.active-tab ? #60cdff32 : tab-touch.has-hover ? #ffffff10 : transparent;
+                    border-radius: 7px;
+                    background: index == root.active-tab ? #ffffff22 : tab-touch.has-hover ? #ffffff10 : transparent;
                     animate background { duration: 120ms; }
-                    Text { text: tab.name; color: index == root.active-tab ? #f7faff : #cddbeb; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { text: tab.name; color: index == root.active-tab ? #f5f5f7 : #ebebf5a8; horizontal-alignment: center; vertical-alignment: center; }
                     tab-touch := TouchArea { clicked => { root.select-tab(index); } }
                 }
             }
-            if (!root.collapsed): Rectangle {
+            if (!root.collapsed): content-viewport := Rectangle {
                 x: 4px;
                 y: root.content-top * 1px;
                 width: parent.width - 8px;
@@ -173,17 +180,45 @@ export component DesktopBox inherits Window {
                         y: file.y * 1px;
                         width: file.width * 1px;
                         height: file.height * 1px;
-                        border-radius: 8px;
-                        background: file.selected ? #60cdff4d : file-touch.has-hover ? #ffffff0c : transparent;
+                        border-radius: 10px;
+                        background: file.selected ? #ffffff26 : file-touch.has-hover ? #ffffff10 : transparent;
                         border-width: file.selected ? 1px : 0px;
-                        border-color: #8bdaffbb;
+                        border-color: #ffffff42;
                         animate background { duration: 100ms; }
                         Image { x: file.horizontal ? 8px : (parent.width - self.width) / 2; y: file.horizontal ? (parent.height - self.height) / 2 : 9px; width: file.icon-size * 1px; height: self.width; source: file.icon; image-fit: contain; }
-                        Text { x: file.horizontal ? (file.icon-size + 16) * 1px : 3px; y: file.horizontal ? 0px : (file.icon-size + 14) * 1px; width: parent.width - self.x - 3px; height: file.horizontal ? parent.height : 26px; text: file.name; color: #f7faff; horizontal-alignment: file.horizontal ? left : center; vertical-alignment: center; overflow: elide; }
+                        Text { x: file.horizontal ? (file.icon-size + 16) * 1px : 3px; y: file.horizontal ? 0px : (file.icon-size + 14) * 1px; width: parent.width - self.x - 3px; height: file.horizontal ? parent.height : 26px; text: file.name; color: #f5f5f7; horizontal-alignment: file.horizontal ? left : center; vertical-alignment: center; overflow: elide; }
                         file-touch := TouchArea {
-                            clicked => { root.file-click(file.index, root.ctrl-down, root.shift-down); }
+                            property <length> press-x: 0px;
+                            property <length> press-y: 0px;
+                            property <bool> drag-started: false;
+                            clicked => {
+                                if (!self.drag-started) {
+                                    root.file-click(file.index, root.ctrl-down, root.shift-down);
+                                }
+                                self.drag-started = false;
+                            }
                             double-clicked => { root.file-open(file.index); }
                             scroll-event(event) => { root.scroll(event.delta-y / 1px); return accept; }
+                            pointer-event(event) => {
+                                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                    root.file-context-menu(file.index);
+                                }
+                                if (event.button == PointerEventButton.left) {
+                                    if (event.kind == PointerEventKind.down) {
+                                        self.press-x = self.mouse-x;
+                                        self.press-y = self.mouse-y;
+                                        self.drag-started = false;
+                                    } else if (event.kind == PointerEventKind.cancel) {
+                                        self.drag-started = false;
+                                    }
+                                }
+                            }
+                            moved => {
+                                if (self.pressed && !self.drag-started && (abs(self.mouse-x - self.press-x) > 6px || abs(self.mouse-y - self.press-y) > 6px)) {
+                                    self.drag-started = true;
+                                    root.file-drag-start(file.index);
+                                }
+                            }
                         }
                     }
                 }
@@ -193,13 +228,22 @@ export component DesktopBox inherits Window {
                     height: parent.height;
                     for file in root.previous-files: Rectangle {
                         x: file.x * 1px; y: file.y * 1px; width: file.width * 1px; height: file.height * 1px;
-                        border-radius: 8px; background: file.selected ? #60cdff4d : transparent;
+                        border-radius: 10px; background: file.selected ? #ffffff26 : transparent;
                         Image { x: file.horizontal ? 8px : (parent.width - self.width) / 2; y: file.horizontal ? (parent.height - self.height) / 2 : 9px; width: file.icon-size * 1px; height: self.width; source: file.icon; image-fit: contain; }
-                        Text { x: file.horizontal ? (file.icon-size + 16) * 1px : 3px; y: file.horizontal ? 0px : (file.icon-size + 14) * 1px; width: parent.width - self.x - 3px; height: file.horizontal ? parent.height : 26px; text: file.name; color: #f7faff; horizontal-alignment: file.horizontal ? left : center; vertical-alignment: center; overflow: elide; }
+                        Text { x: file.horizontal ? (file.icon-size + 16) * 1px : 3px; y: file.horizontal ? 0px : (file.icon-size + 14) * 1px; width: parent.width - self.x - 3px; height: file.horizontal ? parent.height : 26px; text: file.name; color: #f5f5f7; horizontal-alignment: file.horizontal ? left : center; vertical-alignment: center; overflow: elide; }
                     }
                 }
-                if (root.marquee-visible): Rectangle { x: root.marquee-x * 1px; y: root.marquee-y * 1px; width: root.marquee-width * 1px; height: root.marquee-height * 1px; background: #60cdff25; border-width: 1px; border-color: #60cdff; }
-                if (root.content-height > self.height / 1px): Rectangle { x: parent.width - 3px; y: (root.scroll-offset / root.content-height) * parent.height; width: 2px; height: max(18px, parent.height * parent.height / (root.content-height * 1px)); border-radius: 1px; background: #d8e4f0aa; }
+                if (root.marquee-visible): Rectangle { x: root.marquee-x * 1px; y: root.marquee-y * 1px; width: root.marquee-width * 1px; height: root.marquee-height * 1px; background: #ffffff1c; border-width: 1px; border-color: #ffffff66; border-radius: 4px; }
+                // The integer layout viewport can round above the fractional
+                // Slint height at mixed DPI. Only actual overflow shows a thumb.
+                if (root.scrollbar-visible): Rectangle {
+                    x: content-viewport.width - 4px;
+                    y: clamp(root.scroll-offset / max(1, root.scroll-maximum), 0, 1) * max(0px, content-viewport.height - self.height);
+                    width: 3px;
+                    height: min(content-viewport.height, max(18px, content-viewport.height * content-viewport.height / max(1px, root.content-height * 1px)));
+                    border-radius: 1.5px;
+                    background: #ffffff44;
+                }
             }
         }
         // Resize edges are later than content, matching physical hit geometry.
@@ -212,7 +256,7 @@ export component DesktopBox inherits Window {
             pointer-event(event) => { if (event.button == PointerEventButton.left) { root.resize-pointer(event.kind == PointerEventKind.down ? 0 : event.kind == PointerEventKind.up ? 2 : 1, index); } }
             moved => { if (self.pressed) { root.resize-pointer(1, index); } }
         }
-        if (!root.collapsed): Image { x: parent.width - 22px; y: parent.height - 24px; width: 20px; height: 20px; source: @image-url("assets/resize.svg"); }
-        Rectangle { width: parent.width; height: parent.height; border-radius: 14px; border-width: (1 / root.pixel-scale) * 1px; border-color: root.material == 1 ? #ffffff35 : #ffffff80; background: transparent; }
+        if (!root.collapsed): Image { x: parent.width - 22px; y: parent.height - 24px; width: 20px; height: 20px; opacity: 0.35; source: @image-url("assets/resize.svg"); }
+        Rectangle { width: parent.width; height: parent.height; border-radius: 16px; border-width: (1 / root.pixel-scale) * 1px; border-color: root.material == 1 ? #ffffff2e : #ffffff24; background: transparent; }
     }
 }

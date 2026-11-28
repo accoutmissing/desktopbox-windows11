@@ -56,6 +56,9 @@ fn check_strip(app: &App, index: usize, edge: ScreenEdge) -> TestResult {
         "实际 HWND 裁切区域不匹配",
     )?;
     app.backdrops.borrow().verify_topmost(index, true)?;
+    app.backdrops
+        .borrow()
+        .verify_region(index, Some(visible.offset(-native.left, -native.top)))?;
     require(
         !app.animation_timer.running() && app.animation.borrow().is_none(),
         "边缘动画结束后定时器仍在运行",
@@ -79,6 +82,7 @@ fn check_undocked(app: &App, index: usize) -> TestResult {
         "拖出后仍有 HWND 裁切",
     )?;
     app.backdrops.borrow().verify_topmost(index, false)?;
+    app.backdrops.borrow().verify_region(index, None)?;
     Ok(())
 }
 async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
@@ -123,12 +127,17 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
         app.pointer_step(0, 0, None, start);
         app.pointer_step(0, 1, None, (start.0 + delta.0, start.1 + delta.1));
         let commits_before = app.clip_commit_count.get();
+        let region_updates_before = app.backdrops.borrow().region_updates();
         app.finish_pointer_drag();
         app.edge_hover(0);
         let pending_hover = app.edge_hover_pending.get();
         require(pending_hover == Some(0), "缩入过渡期间没有保留悬停请求")?;
         pause(80).await;
         require(app.animation_timer.running(), "缺少缩入动画中间帧")?;
+        app.backdrops.borrow().verify_region(0, None)?;
+        app.backdrops
+            .borrow()
+            .verify_geometry(0, app.state.borrow().boxes[0].native_rect())?;
         require(
             app.windows[0]
                 .window()
@@ -139,6 +148,19 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
         )?;
         pause(270).await;
         check_strip(&app, 0, edge)?;
+        require(
+            app.backdrops.borrow().region_updates() - region_updates_before <= 1,
+            "缩入动画逐帧裁切背景区域",
+        )?;
+        // A queued cursor event from the larger animation HWND must not reveal
+        // a hidden box while the physical cursor is outside its activation strip.
+        app.edge_hover_at(0, Some(outside));
+        require(app.animation.borrow().is_none(), "过期鼠标事件误触发弹出")?;
+        app.edge_hover_at(0, None);
+        require(
+            app.animation.borrow().is_none(),
+            "无法读取鼠标位置时误触发弹出",
+        )?;
         require(
             app.clip_commit_count.get() - commits_before <= 1,
             "缩入动画反复提交了原生裁切",
@@ -151,6 +173,7 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
             capture_hidden(&app.windows[0], &folder.join(format!("hidden-{name}.png")))?;
         }
         let strip = app.state.borrow().boxes[0].visible_rect().unwrap();
+        let region_updates_before = app.backdrops.borrow().region_updates();
         app.complete_edge_hover(
             pending_hover,
             Some((
@@ -159,7 +182,13 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
             )),
         );
         let reveal_commits = app.clip_commit_count.get();
+        let backdrop_resizes_before = app.backdrops.borrow().resize_updates();
+        let backdrop_identities = app.backdrops.borrow().identities();
         pause(80).await;
+        app.backdrops.borrow().verify_region(0, None)?;
+        app.backdrops
+            .borrow()
+            .verify_geometry(0, app.state.borrow().boxes[0].native_rect())?;
         require(
             app.windows[0]
                 .window()
@@ -169,6 +198,22 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
             "展开时没有恢复完整 GPU 可绘区域",
         )?;
         pause(270).await;
+        app.backdrops.borrow().verify_region(0, None)?;
+        require(
+            app.backdrops.borrow().region_updates() - region_updates_before <= 1,
+            "弹出动画逐帧裁切背景区域",
+        )?;
+        app.backdrops
+            .borrow()
+            .verify_geometry(0, app.state.borrow().boxes[0].native_rect())?;
+        require(
+            app.backdrops.borrow().identities() == backdrop_identities,
+            "弹出时重建了磨砂背景宿主",
+        )?;
+        require(
+            app.backdrops.borrow().resize_updates() == backdrop_resizes_before,
+            "弹出动画仍在逐帧缩放背景 HWND",
+        )?;
         require(
             app.clip_commit_count.get() - reveal_commits <= 1,
             "展开动画反复提交了原生裁切",
@@ -202,6 +247,85 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
         app.edge_hide_if_outside(group, Some(outside));
         pause(350).await;
         check_strip(&app, 0, edge)?;
+        for _ in 0..3 {
+            let strip = app.state.borrow().boxes[0].visible_rect().unwrap();
+            let inside = (
+                strip.left + strip.width() / 2,
+                strip.top + strip.height() / 2,
+            );
+            let resizes = app.backdrops.borrow().resize_updates();
+            let region_updates = app.backdrops.borrow().region_updates();
+            let identities = app.backdrops.borrow().identities();
+            app.edge_hover_at(0, Some(inside));
+            pause(80).await;
+            require(app.animation_timer.running(), "反复弹出缺少动画中间帧")?;
+            app.backdrops.borrow().verify_region(0, None)?;
+            app.backdrops
+                .borrow()
+                .verify_geometry(0, app.state.borrow().boxes[0].native_rect())?;
+            pause(270).await;
+            app.edge_hide_if_outside(group, Some(outside));
+            // A stale event in the transparent full HWND must not reopen it.
+            app.edge_hover_at(0, Some(outside));
+            pause(350).await;
+            check_strip(&app, 0, edge)?;
+            require(
+                app.backdrops.borrow().region_updates() - region_updates <= 2,
+                "一轮弹出/缩回反复裁切了背景区域",
+            )?;
+            require(
+                app.backdrops.borrow().resize_updates() == resizes,
+                "反复动画缩放了背景宿主",
+            )?;
+            require(
+                app.backdrops.borrow().identities() == identities,
+                "反复动画重建了背景宿主",
+            )?;
+        }
+        // An unrelated box's movement must not expand a hidden box's native
+        // input footprint. Only members actually moving may unclip for rendering.
+        let targets = app
+            .state
+            .borrow()
+            .boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                if i == 1 {
+                    b.rect
+                        .offset(px(10, display.dpi), 0)
+                        .clamp_inside(b.display.work, 0)
+                } else {
+                    b.rect
+                }
+            })
+            .collect();
+        let region_updates = app.backdrops.borrow().region_updates();
+        app.start_animation(targets, false);
+        pause(80).await;
+        let (visible, native) = {
+            let state = app.state.borrow();
+            (
+                state.boxes[0].visible_rect().unwrap(),
+                state.boxes[0].native_rect(),
+            )
+        };
+        let strip_region = Some(visible.offset(-native.left, -native.top));
+        app.backdrops.borrow().verify_region(0, strip_region)?;
+        require(
+            app.windows[0]
+                .window()
+                .with_winit_window(windows_host::visible_region)
+                .flatten()
+                == strip_region,
+            "其他盒子动画使缩入盒子的内容层恢复整块命中区域",
+        )?;
+        pause(270).await;
+        check_strip(&app, 0, edge)?;
+        require(
+            app.backdrops.borrow().region_updates() == region_updates,
+            "无关动画反复裁切隐藏背景",
+        )?;
         // Same path as a real drag start: undock before applying pointer deltas.
         app.pointer_step(0, 0, None, start);
         app.pointer_step(0, 2, None, start);
@@ -316,7 +440,7 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
         "实色模式仍有背景宿主",
     )?;
     println!(
-        "EDGE-TEST OK: top/left/right, uncropped GPU drawable during animation, one render-phase clip per transition, 8-DIP settled clip, content+background topmost, hover/re-hide, menu guard, groups, stopped timers, undock reset"
+        "EDGE-TEST OK: top/left/right, fixed-size reused backdrop targets, repeated hover/re-hide, stale cursor events ignored, uncropped GPU drawable during animation, cached transition-only regions, content+background 8-DIP settled clip, unrelated animations preserve hidden input footprints, topmost, menu guard, groups, stopped timers, undock reset"
     );
     slint::quit_event_loop()?;
     Ok(())

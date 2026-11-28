@@ -36,6 +36,7 @@ pub fn displays() -> Result<Vec<Display>, String> {
                 bounds: rect(info.monitorInfo.rcMonitor),
                 work: rect(info.monitorInfo.rcWork),
                 dpi: dpi_x.max(96),
+                device: info.szDevice,
             };
             if info.monitorInfo.dwFlags & 1 != 0 {
                 output.insert(0, item);
@@ -165,10 +166,12 @@ pub fn set_visible_region(
     Ok(())
 }
 pub fn visible_region(window: &winit::window::Window) -> Option<RectI32> {
+    visible_region_handle(native_handle(window)?)
+}
+pub fn visible_region_handle(hwnd: HWND) -> Option<RectI32> {
     use windows::Win32::Graphics::Gdi::{
         CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, HGDIOBJ,
     };
-    let hwnd = native_handle(window)?;
     let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
     if region.is_invalid() {
         return None;
@@ -261,6 +264,7 @@ pub fn backdrop_frame(
         ),
         dpi: (window.scale_factor() * 96.0).round() as u32,
         surface: RectI32::from_xywh(0, 0, size.width as i32, size.height as i32),
+        region: None,
         topmost: is_topmost(window),
     })
 }

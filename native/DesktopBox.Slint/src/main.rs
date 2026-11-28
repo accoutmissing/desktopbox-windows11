@@ -1,10 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backdrop;
+mod dnd;
 mod edge_self_test;
+mod icon_extractor;
+mod integration_test;
 mod menu_self_test;
+mod persistence;
 mod presenter;
 mod render_sync;
+mod shell;
+mod shell_menu;
 mod state;
 mod windows_host;
 use desktopbox_core::{
@@ -34,6 +40,16 @@ struct Animation {
     targets: Vec<RectI32>,
     defer_collapse: bool,
 }
+impl Animation {
+    fn moves_edge(&self, index: usize) -> bool {
+        !self.defer_collapse
+            && self
+                .origins
+                .get(index)
+                .zip(self.targets.get(index))
+                .is_some_and(|(origin, target)| origin != target)
+    }
+}
 #[derive(Clone)]
 struct PointerDrag {
     active: usize,
@@ -45,6 +61,12 @@ struct PointerDrag {
     candidate: Option<desktopbox_core::layout::ScreenEdge>,
 }
 struct App {
+    writer: Option<persistence::Writer>,
+    save_timer: Timer,
+    shell: RefCell<Option<shell::Runtime>>,
+    desktop_timer: Timer,
+    hidden: Cell<bool>,
+    session_ending: Cell<bool>,
     state: RefCell<AppState>,
     backdrops: RefCell<backdrop::Backdrops>,
     syncing_backdrop: Cell<bool>,
@@ -77,19 +99,35 @@ struct App {
     edge_leave_generation: RefCell<std::collections::HashMap<u64, u64>>,
     edge_event_sequence: Cell<u64>,
     edge_hover_pending: Cell<Option<usize>>,
+    allow_desktop_icon_toggle: bool,
+    icons_hidden: Cell<bool>,
+    drop_registrations: RefCell<Vec<Option<desktopbox_core::ole_drag::Registration>>>,
 }
 impl App {
     fn create(
         state: AppState,
         displays: Vec<Display>,
         menu_test_mode: bool,
+        allow_desktop_icon_toggle: bool,
+        writer: Option<persistence::Writer>,
     ) -> Result<Rc<Self>, Box<dyn std::error::Error>> {
         let windows = (0..state.boxes.len())
             .map(|_| DesktopBox::new())
             .collect::<Result<Vec<_>, _>>()?;
         let presentations = windows.iter().map(Presentation::new).collect();
         let count = windows.len();
+        let initial_icons_hidden = if allow_desktop_icon_toggle {
+            shell::desktop_icons_hidden()
+        } else {
+            false
+        };
         let app = Rc::new(Self {
+            writer,
+            save_timer: Timer::default(),
+            shell: RefCell::new(None),
+            desktop_timer: Timer::default(),
+            hidden: Cell::new(false),
+            session_ending: Cell::new(false),
             state: RefCell::new(state),
             backdrops: RefCell::new(backdrop::Backdrops::default()),
             syncing_backdrop: Cell::new(false),
@@ -119,7 +157,36 @@ impl App {
             edge_leave_generation: RefCell::new(std::collections::HashMap::new()),
             edge_event_sequence: Cell::new(0),
             edge_hover_pending: Cell::new(None),
+            allow_desktop_icon_toggle,
+            icons_hidden: Cell::new(initial_icons_hidden),
+            drop_registrations: RefCell::new((0..count).map(|_| None).collect()),
         });
+        {
+            let weak_drop = Rc::downgrade(&app);
+            let weak_collapsed = Rc::downgrade(&app);
+            let weak_menu = Rc::downgrade(&app);
+            dnd::set_callbacks(
+                Rc::new(move |payload| {
+                    if let Some(app) = weak_drop.upgrade() {
+                        app.handle_drop(payload);
+                    }
+                }),
+                Rc::new(move |box_index| {
+                    weak_collapsed.upgrade().is_some_and(|app| {
+                        app.state
+                            .borrow()
+                            .boxes
+                            .get(box_index)
+                            .is_some_and(|b| b.config.is_collapsed)
+                    })
+                }),
+            );
+            shell_menu::set_handler(Rc::new(move |box_index, action| {
+                if let Some(app) = weak_menu.upgrade() {
+                    app.handle_file_menu_action(box_index, action);
+                }
+            }));
+        }
         for (index, ui) in app.windows.iter().enumerate() {
             let weak = Rc::downgrade(&app);
             ui.window().set_rendering_notifier(move |phase, api| {
@@ -167,6 +234,18 @@ impl App {
                 }
             });
             let weak = Rc::downgrade(&app);
+            ui.on_file_context_menu(move |file| {
+                if let Some(app) = weak.upgrade() {
+                    app.open_file_context_menu(index, file);
+                }
+            });
+            let weak = Rc::downgrade(&app);
+            ui.on_file_drag_start(move |file| {
+                if let Some(app) = weak.upgrade() {
+                    app.start_file_drag(index, file);
+                }
+            });
+            let weak = Rc::downgrade(&app);
             ui.on_rename(move |name, kind| {
                 if let Some(app) = weak.upgrade() {
                     let mut state = app.state.borrow_mut();
@@ -178,6 +257,7 @@ impl App {
                     }
                     drop(state);
                     app.publish();
+                    app.queue_save();
                 }
             });
             let weak = Rc::downgrade(&app);
@@ -245,8 +325,14 @@ impl App {
                             app.windows[index].set_ctrl_down(false);
                             app.windows[index].set_shift_down(false);
                             app.state.borrow_mut().boxes[index].marquee = None;
-                            *app.pointer_drag.borrow_mut() = None;
+                            let was_dragging = app.pointer_drag.borrow_mut().take().is_some();
                             app.state.borrow_mut().resize = None;
+                            if was_dragging {
+                                // Cancel the gesture, but keep its last valid
+                                // on-screen layout rather than losing the edit.
+                                app.state.borrow_mut().commit_layout();
+                                app.queue_save();
+                            }
                             app.publish();
                         }
                         WindowEvent::Focused(true) => {
@@ -258,7 +344,7 @@ impl App {
                         WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. }
                             if !app.menu_test_mode =>
                         {
-                            app.edge_hover(index);
+                            app.edge_hover_at(index, windows_host::cursor_position());
                         }
                         WindowEvent::CursorLeft { .. } if !app.menu_test_mode => {
                             if let Some(group) =
@@ -282,7 +368,8 @@ impl App {
                             });
                         }
                         WindowEvent::CloseRequested => {
-                            let _ = slint::quit_event_loop();
+                            app.request_quit();
+                            return EventResult::PreventDefault;
                         }
                         _ => {}
                     }
@@ -292,6 +379,250 @@ impl App {
         }
         app.publish();
         Ok(app)
+    }
+    fn queue_save(self: &Rc<Self>) {
+        if self.writer.is_none() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.save_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(350),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    if app.animation.borrow().is_some() || app.pointer_drag.borrow().is_some() {
+                        app.queue_save();
+                    } else if let Err(error) = app.submit_save() {
+                        eprintln!("保存配置失败：{error}");
+                    }
+                }
+            },
+        );
+    }
+    fn submit_save(&self) -> Result<(), String> {
+        if let Some(writer) = &self.writer {
+            let state = self.state.borrow();
+            let mut config = state.snapshot();
+            let animation = self.animation.borrow();
+            // Session-end can arrive in the middle of an animation/drag. Save
+            // its final pure-state layout without touching HWNDs in WndProc.
+            if animation.as_ref().is_some_and(|a| a.defer_collapse)
+                || self.pointer_drag.borrow().is_some()
+            {
+                let mut pending = AppState::new(config, &self.displays.borrow())?;
+                for (i, b) in pending.boxes.iter_mut().enumerate() {
+                    b.rect = animation.as_ref().map_or_else(
+                        || {
+                            state.boxes[i]
+                                .edge_dock
+                                .map_or(state.boxes[i].rect, |d| d.shown)
+                        },
+                        |a| a.targets[i],
+                    );
+                }
+                pending.commit_layout();
+                config = pending.snapshot();
+            }
+            writer.submit(persistence::document(&config)?);
+        }
+        Ok(())
+    }
+    fn flush_save(&self) -> Result<(), String> {
+        self.save_timer.stop();
+        self.submit_save()?;
+        self.writer
+            .as_ref()
+            .map_or(Ok(()), persistence::Writer::flush)
+    }
+    fn request_quit(&self) {
+        self.finish_animation();
+        if self.pointer_drag.borrow().is_some() {
+            self.state.borrow_mut().commit_layout();
+        }
+        match self.flush_save() {
+            Ok(()) => {
+                let _ = slint::quit_event_loop();
+            }
+            Err(e) => windows_host::show_error(&format!("配置未保存，暂不退出：{e}")),
+        }
+    }
+    fn start_shell(
+        self: &Rc<Self>,
+        roots: Option<Vec<PathBuf>>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let weak = Rc::downgrade(self);
+        let runtime = shell::Runtime::start(
+            Rc::new(move |event| {
+                if let Some(app) = weak.upgrade() {
+                    app.shell_event(event);
+                }
+            }),
+            roots,
+        )?;
+        *self.shell.borrow_mut() = Some(runtime);
+        self.refresh_desktop(0);
+        self.queue_save();
+        Ok(())
+    }
+    fn shell_event(self: &Rc<Self>, event: shell::Event) {
+        match event {
+            shell::Event::EndSession => {
+                self.session_ending.set(true);
+                if let Err(error) = self.flush_save() {
+                    eprintln!("会话结束保存失败：{error}");
+                }
+                let _ = slint::quit_event_loop();
+            }
+            shell::Event::FlushSession => {
+                if let Err(error) = self.flush_save() {
+                    eprintln!("会话结束保存失败：{error}");
+                }
+            }
+            shell::Event::Desktop => {
+                if !self.desktop_timer.running() {
+                    let weak = Rc::downgrade(self);
+                    self.desktop_timer.start(
+                        TimerMode::SingleShot,
+                        Duration::from_millis(30),
+                        move || {
+                            if let Some(app) = weak.upgrade() {
+                                app.refresh_desktop(0);
+                            }
+                        },
+                    );
+                }
+            }
+            shell::Event::Display => {
+                self.finish_animation();
+                if let Ok(displays) = windows_host::displays() {
+                    let config = self.state.borrow().snapshot();
+                    if let Ok(mut rebuilt) = AppState::new(config, &displays) {
+                        // Preserve stable callback/window indices; topology
+                        // projection must never become an explicit layout edit.
+                        std::mem::swap(&mut *self.state.borrow_mut(), &mut rebuilt);
+                        *self.displays.borrow_mut() = displays;
+                        self.apply_frames();
+                        self.publish();
+                    }
+                }
+                self.refresh_desktop(0);
+            }
+            shell::Event::Index => {
+                let snapshot = self
+                    .shell
+                    .borrow()
+                    .as_ref()
+                    .and_then(shell::Runtime::take_snapshot);
+                if let Some(snapshot) = snapshot {
+                    let mut state = self.state.borrow_mut();
+                    let changed = state.reconcile_index(&snapshot);
+                    drop(state);
+                    if changed {
+                        self.publish();
+                        self.queue_save();
+                    }
+                }
+            }
+            shell::Event::Command(shell::EXIT) => self.request_quit(),
+            shell::Event::Command(shell::SHOW) => {
+                self.hidden.set(false);
+                self.apply_frames();
+                self.refresh_desktop(0);
+                self.publish();
+            }
+            shell::Event::Command(shell::HIDE) => {
+                self.hidden.set(true);
+                self.close_menu();
+                self.apply_frames();
+                self.publish();
+            }
+            shell::Event::Command(shell::SETTINGS) => {
+                self.hidden.set(false);
+                self.apply_frames();
+                let _ = self.open_menu(0);
+            }
+            shell::Event::Command(shell::TOGGLE_ICONS) => {
+                self.toggle_desktop_icons();
+            }
+            shell::Event::Command(shell::RECOVER) => {
+                self.finish_animation();
+                let indices: Vec<_> = (0..self.windows.len()).collect();
+                for i in indices {
+                    self.state.borrow_mut().undock_edge(i);
+                }
+                for b in &mut self.state.borrow_mut().boxes {
+                    b.rect = b.rect.clamp_inside(
+                        b.display.work,
+                        desktopbox_core::layout::px(12, b.display.dpi),
+                    );
+                }
+                self.state.borrow_mut().commit_layout();
+                self.hidden.set(false);
+                self.apply_frames();
+                self.publish();
+                self.queue_save();
+            }
+            _ => {}
+        }
+    }
+    fn refresh_desktop(self: &Rc<Self>, retry: u32) {
+        if self.hidden.get()
+            || self.menu_visible.get()
+            || self.pointer_drag.borrow().is_some()
+            || self.updating.get()
+        {
+            return;
+        }
+        let desktop = shell::desktop();
+        let tray_ready = self
+            .shell
+            .borrow()
+            .as_ref()
+            .is_none_or(shell::Runtime::ensure_tray);
+        for (index, ui) in self.windows.iter().enumerate() {
+            if !self.ready.borrow()[index] {
+                continue;
+            }
+            let (topmost, visible) = {
+                let state = self.state.borrow();
+                let b = &state.boxes[index];
+                (b.edge_dock.is_some(), b.visible_rect().is_some())
+            };
+            ui.window().with_winit_window(|w| {
+                if let Some(hwnd) = windows_host::native_handle(w) {
+                    let _ = shell::attach(hwnd, desktop);
+                    if visible {
+                        if topmost {
+                            shell::restore_iconic(hwnd);
+                        } else {
+                            let _ = shell::restore(hwnd, desktop);
+                        }
+                        w.request_redraw();
+                    }
+                }
+            });
+            self.restack_background(index);
+        }
+        if (desktop.is_invalid() || !tray_ready) && retry < 8 {
+            let weak = Rc::downgrade(self);
+            self.desktop_timer.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(750),
+                move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.refresh_desktop(retry + 1);
+                    }
+                },
+            );
+        }
+        if self.allow_desktop_icon_toggle {
+            let hidden = shell::desktop_icons_hidden();
+            if self.icons_hidden.replace(hidden) != hidden {
+                for ui in &self.windows {
+                    ui.set_icons_hidden(hidden);
+                }
+            }
+        }
     }
     fn publish(&self) {
         self.sync_backdrops();
@@ -309,6 +640,7 @@ impl App {
             .is_some_and(|a| a.defer_collapse);
         for (index, (ui, b)) in self.windows.iter().zip(&state.boxes).enumerate() {
             ui.set_material(material);
+            ui.set_icons_hidden(self.icons_hidden.get());
             ui.set_snap_enabled(state.source.settings.enable_box_snap);
             ui.set_follow_enabled(state.source.settings.enable_resize_follow);
             self.presentations[index].update(ui, b, &mut icons, animated);
@@ -341,6 +673,13 @@ impl App {
             } else {
                 "".into()
             });
+            menu.set_save_status(
+                self.writer
+                    .as_ref()
+                    .and_then(persistence::Writer::error)
+                    .unwrap_or_default()
+                    .into(),
+            );
         }
     }
     fn sync_backdrops(&self) {
@@ -359,7 +698,7 @@ impl App {
                 state
                     .boxes
                     .iter()
-                    .map(|b| (b.rect, b.visible_rect(), b.display.dpi))
+                    .map(|b| (b.rect, b.native_rect(), b.visible_rect(), b.display.dpi))
                     .collect(),
             )
         };
@@ -371,12 +710,24 @@ impl App {
                         .window()
                         .with_winit_window(|window| windows_host::backdrop_frame(window, index))
                 {
-                    let Some(visible) = configs[index].1 else {
+                    if configs[index].2.is_none() {
                         continue;
-                    };
-                    frame.rect = visible;
-                    frame.surface = configs[index].0.offset(-visible.left, -visible.top);
-                    frame.dpi = configs[index].2;
+                    }
+                    // Match the stable content HWND, not its changing visible
+                    // slice. WUC moves the visual inside this fixed-size target.
+                    frame.rect = configs[index].1;
+                    frame.surface = configs[index].0.offset(-frame.rect.left, -frame.rect.top);
+                    frame.dpi = configs[index].3;
+                    frame.region = render_sync::clip_region(
+                        configs[index].2.unwrap(),
+                        frame.rect,
+                        frame.topmost
+                            && self
+                                .animation
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|a| a.moves_edge(index)),
+                    );
                     frames.push(frame);
                 }
             }
@@ -409,6 +760,7 @@ impl App {
     fn blur_changed(self: &Rc<Self>, value: f32) {
         let value = backdrop::normalize_blur(value);
         self.state.borrow_mut().source.settings.acrylic_blur_radius = value;
+        self.queue_save();
         if let Some(menu) = self.menu.borrow().as_ref() {
             menu.set_blur_value(value);
         }
@@ -707,6 +1059,11 @@ impl App {
                 .dock_edge(drag.active, &drag.captured, edge);
             self.start_animation(targets, false);
         }
+        self.state.borrow_mut().commit_layout();
+        self.queue_save();
+        if self.shell.borrow().is_some() {
+            self.refresh_desktop(0);
+        }
     }
     fn apply_frames(&self) {
         if self.updating.replace(true) {
@@ -714,11 +1071,6 @@ impl App {
         }
         // Release the state borrow before native calls; HWND/GPU setup can
         // re-enter the event loop. No RefMut crosses a native boundary.
-        let edge_motion = self
-            .animation
-            .borrow()
-            .as_ref()
-            .is_some_and(|a| !a.defer_collapse);
         let frames: Vec<_> = self
             .state
             .borrow()
@@ -744,6 +1096,11 @@ impl App {
         for (index, (ui, (surface, frame, visible, dpi, topmost))) in
             self.windows.iter().zip(frames).enumerate()
         {
+            let edge_motion = self
+                .animation
+                .borrow()
+                .as_ref()
+                .is_some_and(|a| a.moves_edge(index));
             if !self.ready.borrow()[index] {
                 continue;
             }
@@ -753,7 +1110,7 @@ impl App {
                 if let Err(error) = windows_host::set_topmost(w, topmost) {
                     eprintln!("边缘置顶失败：{error}");
                 }
-                if visible.is_none() {
+                if visible.is_none() || self.hidden.get() {
                     self.pending_regions.borrow_mut()[index] = None;
                     windows_host::set_content_visible(w, false);
                     return;
@@ -813,7 +1170,7 @@ impl App {
             .animation
             .borrow()
             .as_ref()
-            .is_some_and(|a| !a.defer_collapse)
+            .is_some_and(|a| a.moves_edge(index))
         {
             return;
         }
@@ -906,7 +1263,7 @@ impl App {
             return;
         }
         if command == 99 {
-            let _ = slint::quit_event_loop();
+            self.request_quit();
             return;
         }
         if command == 1 {
@@ -917,9 +1274,7 @@ impl App {
         match command {
             2 => {
                 drop(state);
-                windows_host::show_error(
-                    "桌面图标开关将在原生桌面层迁移后接入；当前预览没有修改 Explorer。",
-                );
+                self.toggle_desktop_icons();
                 return;
             }
             3 => {
@@ -952,6 +1307,38 @@ impl App {
             21 => {
                 state.move_selection_to_next(index, false);
             }
+            22 => {
+                let b = &state.boxes[index];
+                let paths: Vec<_> = b
+                    .items()
+                    .iter()
+                    .filter(|i| b.selected.contains(&i.id) && !i.target_path.trim().is_empty())
+                    .take(5)
+                    .map(|i| i.target_path.clone())
+                    .collect();
+                drop(state);
+                for path in paths {
+                    if let Err(error) = windows_host::open_file(&path) {
+                        windows_host::show_error(&error);
+                    }
+                }
+                return;
+            }
+            23 => {
+                let removed = state.boxes[index].remove_selected();
+                drop(state);
+                if removed > 0 {
+                    self.publish();
+                    self.queue_save();
+                }
+                return;
+            }
+            24 => {
+                drop(state);
+                self.icons.borrow_mut().clear_cache();
+                self.publish();
+                return;
+            }
             30..=35 => {
                 let b = &mut state.boxes[index];
                 b.config.view_mode = command - 30;
@@ -961,6 +1348,135 @@ impl App {
         }
         drop(state);
         self.publish();
+        if matches!(command, 3 | 10..=14 | 21 | 30..=35) {
+            self.queue_save();
+        }
+    }
+    fn toggle_desktop_icons(self: &Rc<Self>) {
+        if !self.allow_desktop_icon_toggle {
+            return;
+        }
+        match shell::toggle_desktop_icons() {
+            Ok(hidden) => {
+                self.icons_hidden.set(hidden);
+                self.publish();
+                let weak = Rc::downgrade(self);
+                Timer::single_shot(Duration::from_millis(60), move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.refresh_desktop(0);
+                    }
+                });
+            }
+            Err(error) => windows_host::show_error(&error),
+        }
+    }
+    fn open_file_context_menu(self: &Rc<Self>, index: usize, file: i32) {
+        if self.menu_test_mode || shell_menu::is_open() {
+            return;
+        }
+        let file_index = file.max(0) as usize;
+        let (target_path, selected_count) = {
+            let mut state = self.state.borrow_mut();
+            let Some(box_state) = state.boxes.get_mut(index) else {
+                return;
+            };
+            let Some(item) = box_state.items().get(file_index) else {
+                return;
+            };
+            let item_id = item.id.clone();
+            let target_path = item.target_path.clone();
+            if !box_state.selected.contains(&item_id) {
+                box_state.select(file_index, false, false);
+            }
+            (target_path, box_state.selected.len().max(1))
+        };
+        self.publish();
+        let point = windows_host::cursor_position().unwrap_or((0, 0));
+        shell_menu::show_async(index, target_path, selected_count, point);
+    }
+    fn handle_file_menu_action(
+        self: &Rc<Self>,
+        index: usize,
+        action: shell_menu::FileMenuAction,
+    ) {
+        match action {
+            shell_menu::FileMenuAction::None => {}
+            shell_menu::FileMenuAction::RemoveFromBox => {
+                let removed = {
+                    let mut state = self.state.borrow_mut();
+                    state
+                        .boxes
+                        .get_mut(index)
+                        .map_or(0, state::BoxState::remove_selected)
+                };
+                if removed > 0 {
+                    self.publish();
+                    self.queue_save();
+                }
+            }
+            shell_menu::FileMenuAction::OpenLocation(path) => {
+                if let Err(error) = shell_menu::open_in_explorer(&path) {
+                    windows_host::show_error(&error);
+                }
+            }
+            shell_menu::FileMenuAction::CopyPath(path) => {
+                if let Err(error) = shell_menu::copy_to_clipboard(&path) {
+                    windows_host::show_error(&error);
+                }
+            }
+        }
+    }
+    fn start_file_drag(self: &Rc<Self>, index: usize, file: i32) {
+        if self.menu_test_mode || !self.allow_desktop_icon_toggle {
+            return;
+        }
+        let file_index = file.max(0) as usize;
+        let (items, selection_changed) = {
+            let mut state = self.state.borrow_mut();
+            let Some(box_state) = state.boxes.get_mut(index) else {
+                return;
+            };
+            let Some(clicked) = box_state.items().get(file_index) else {
+                return;
+            };
+            let clicked_id = clicked.id.clone();
+            let mut changed = false;
+            if !box_state.selected.contains(&clicked_id) {
+                box_state.select(file_index, false, false);
+                changed = true;
+            }
+            let items: Vec<_> = box_state
+                .items()
+                .iter()
+                .filter(|item| box_state.selected.contains(&item.id))
+                .cloned()
+                .collect();
+            (items, changed)
+        };
+        if selection_changed {
+            self.publish();
+        }
+        let Some(Some(hwnd)) = self.windows[index]
+            .window()
+            .with_winit_window(windows_host::native_handle)
+        else {
+            return;
+        };
+        dnd::start_drag(hwnd, index, &items);
+    }
+    fn handle_drop(self: &Rc<Self>, payload: dnd::DropPayload) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            if let Some((source, ids)) = payload.internal {
+                state.transfer_items(source, payload.target_box, &ids, payload.copy) > 0
+            } else {
+                state.add_dropped_items(payload.target_box, payload.items) > 0
+            }
+        };
+        if changed {
+            self.publish();
+            self.queue_save();
+        }
     }
     fn switch_tab(self: &Rc<Self>, index: usize, tab: i32) {
         if tab < 0 {
@@ -983,6 +1499,7 @@ impl App {
             g[index] += 1;
             g[index]
         };
+        self.queue_save();
         let weak = Rc::downgrade(self);
         Timer::single_shot(Duration::from_millis(1), move || {
             if let Some(app) = weak.upgrade()
@@ -1006,6 +1523,7 @@ impl App {
         self.edge_hover_pending.set(None);
         self.animation_timer.stop();
         if let Some(animation) = self.animation.borrow_mut().take() {
+            let layout_edit = animation.defer_collapse;
             for (b, target) in self
                 .state
                 .borrow_mut()
@@ -1014,6 +1532,9 @@ impl App {
                 .zip(animation.targets)
             {
                 b.rect = target;
+            }
+            if layout_edit {
+                self.state.borrow_mut().commit_layout();
             }
         }
         self.apply_frames();
@@ -1026,6 +1547,7 @@ impl App {
         let targets = state.fold_plan(index);
         drop(state);
         self.start_animation(targets, true);
+        self.queue_save();
     }
     fn start_animation(self: &Rc<Self>, targets: Vec<RectI32>, defer_collapse: bool) {
         let origins = self.state.borrow().boxes.iter().map(|b| b.rect).collect();
@@ -1101,16 +1623,31 @@ impl App {
             }
         }
     }
+    fn edge_hover_at(self: &Rc<Self>, index: usize, pointer: Option<(i32, i32)>) {
+        let Some(pointer) = pointer else { return };
+        let inside = {
+            let state = self.state.borrow();
+            let b = &state.boxes[index];
+            b.edge_dock.is_some_and(|dock| {
+                let activation = if dock.revealed {
+                    b.visible_rect()
+                } else {
+                    // Geometry changes can queue CursorEntered/Moved events for
+                    // the full HWND. These are not a hover on the hidden strip.
+                    dock.hidden.intersection(b.display.work)
+                };
+                activation.is_some_and(|r| r.contains(pointer.0, pointer.1))
+            })
+        };
+        if inside {
+            self.edge_hover(index);
+        }
+    }
     fn complete_edge_hover(self: &Rc<Self>, index: Option<usize>, pointer: Option<(i32, i32)>) {
         let (Some(index), Some(pointer)) = (index, pointer) else {
             return;
         };
-        let inside_strip = self.state.borrow().boxes[index]
-            .visible_rect()
-            .is_some_and(|r| r.contains(pointer.0, pointer.1));
-        if inside_strip {
-            self.edge_hover(index);
-        }
+        self.edge_hover_at(index, Some(pointer));
     }
     fn queue_edge_hide(self: &Rc<Self>, group: u64) {
         if !self
@@ -1156,7 +1693,7 @@ impl App {
         {
             return;
         }
-        if self.animation.borrow().is_some() {
+        if self.animation.borrow().is_some() || shell_menu::is_open() {
             self.queue_edge_hide(group);
             return;
         }
@@ -1186,8 +1723,19 @@ impl App {
                                 rect.height() as u32,
                             ));
                             app.ready.borrow_mut()[index] = true;
+                            if app.allow_desktop_icon_toggle
+                                && let Some(hwnd) = windows_host::native_handle(&window)
+                            {
+                                match dnd::register_box(hwnd, index) {
+                                    Ok(reg) => app.drop_registrations.borrow_mut()[index] = Some(reg),
+                                    Err(error) => eprintln!("注册拖放目标失败：{error}"),
+                                }
+                            }
                             app.apply_frames();
                             app.publish();
+                            if app.shell.borrow().is_some() {
+                                app.refresh_desktop(0);
+                            }
                         }
                     }
                     Err(error) => {
@@ -1216,7 +1764,13 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("DesktopBox Slint 启动失败：{error}");
         if !std::env::args_os().any(|a| {
-            a == "--snapshot" || a == "--self-test" || a == "--menu-test" || a == "--edge-test"
+            a == "--snapshot"
+                || a == "--self-test"
+                || a == "--menu-test"
+                || a == "--edge-test"
+                || a == "--integration-test"
+                || a == "--integration-reopen-test"
+                || a == "--close-after-ms"
         }) {
             windows_host::show_error(&error.to_string());
         }
@@ -1236,14 +1790,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let self_test = std::env::args_os().any(|a| a == "--self-test");
     let menu_test = std::env::args_os().any(|a| a == "--menu-test");
     let edge_test = std::env::args_os().any(|a| a == "--edge-test");
-    if (self_test || menu_test || edge_test)
+    let integration = std::env::args_os().any(|a| a == "--integration-test");
+    let reopen = std::env::args_os().any(|a| a == "--integration-reopen-test");
+    if (self_test || menu_test || edge_test || integration || reopen)
         && (argument("--config").is_some()
             || argument("--snapshot").is_some()
-            || argument("--close-after-ms").is_some())
+            || argument("--close-after-ms").is_some()
+            || argument("--seed-config").is_some())
     {
         return Err("自检只允许隔离演示配置，且不能与其他自动退出测试参数组合".into());
     }
-    if [self_test, menu_test, edge_test]
+    if [self_test, menu_test, edge_test, integration, reopen]
         .into_iter()
         .filter(|b| *b)
         .count()
@@ -1255,9 +1812,89 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("DPI 清单未生效，需要 Per-Monitor V2 构建；不使用虚拟坐标继续运行".into());
     }
     let displays = windows_host::displays()?;
-    let config = match argument("--config") {
-        Some(path) => config::load(&path)?,
-        None => state::demo(displays[0]),
+    let explicit_config = argument("--config");
+    let explicit_profile = argument("--profile");
+    let seed = argument("--seed-config");
+    if (self_test || menu_test || edge_test) && explicit_profile.is_some() {
+        return Err("回调/像素自检不能读取可写用户配置".into());
+    }
+    let test_output = argument("--test-output");
+    let test_config = if integration || reopen {
+        Some(integration_test::prepare(
+            displays[0],
+            explicit_profile.as_ref().ok_or("服务自检需要 --profile")?,
+            test_output.as_ref().ok_or("服务自检需要 --test-output")?,
+            reopen,
+        )?)
+    } else {
+        None
+    };
+    if explicit_config.is_some() && (explicit_profile.is_some() || seed.is_some()) {
+        return Err("只读 --config 不能与可写 --profile 或 --seed-config 混用".into());
+    }
+    if seed.is_some() && explicit_profile.is_none() {
+        return Err("导入必须显式指定独立 --profile 目标".into());
+    }
+    let automatic_test = self_test
+        || menu_test
+        || edge_test
+        || integration
+        || reopen
+        || argument("--snapshot").is_some()
+        || argument("--close-after-ms").is_some();
+    let profile = if let Some(path) = explicit_profile {
+        Some(path)
+    } else if explicit_config.is_some() || automatic_test {
+        None
+    } else {
+        Some(
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("缺少 LOCALAPPDATA")?)
+                .join("DesktopBoxSlint")
+                .join("boxes.json"),
+        )
+    };
+    let mut original = None;
+    let config = if let Some(path) = explicit_config {
+        config::load(&path)?
+    } else if let Some(path) = &profile {
+        let exists = path.try_exists()?;
+        if exists && seed.is_some() {
+            return Err("导入目标已有配置，拒绝覆盖".into());
+        }
+        let mut value = if let Some(value) = test_config {
+            if reopen {
+                original = value.source_document.clone();
+            }
+            value
+        } else if exists {
+            let value = config::load(path)?;
+            original = value.source_document.clone();
+            value
+        } else if let Some(seed) = seed {
+            if seed == *path {
+                return Err("导入源与可写目标不能相同".into());
+            }
+            let mut value = config::load(&seed)?;
+            let root = seed.parent().ok_or("导入配置缺少父目录")?;
+            for item in value.boxes.iter_mut().flat_map(|b| {
+                b.items
+                    .iter_mut()
+                    .chain(b.tabs.iter_mut().flat_map(|t| t.items.iter_mut()))
+            }) {
+                if let Some(icon) = item.icon_cache_path.as_mut()
+                    && std::path::Path::new(icon).is_relative()
+                {
+                    *icon = root.join(&*icon).to_string_lossy().into_owned();
+                }
+            }
+            value
+        } else {
+            state::fresh(displays[0])
+        };
+        value.source_path = Some(path.clone());
+        value
+    } else {
+        state::demo(displays[0])
     };
     if config.boxes.is_empty() {
         return Err("配置中没有盒子；预览不会擅自重写配置".into());
@@ -1283,9 +1920,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .with_decorations(false)
         })
         .select()?;
-    let app = App::create(state, displays, self_test || menu_test || edge_test)?;
+    let _ole = (!automatic_test).then(dnd::OleGuard::enter);
+    let writer = profile
+        .as_ref()
+        .map(|path| persistence::Writer::start(path.clone(), original))
+        .transpose()?;
+    let services_enabled = !automatic_test || profile.is_some();
+    let app = App::create(
+        state,
+        displays,
+        self_test || menu_test || edge_test || integration || reopen,
+        !automatic_test,
+        writer,
+    )?;
     app.edge_pixel_test.set(edge_test);
     app.show()?;
+    if services_enabled {
+        app.start_shell(if integration || reopen {
+            Some(vec![test_output.as_ref().unwrap().join("desktop-fixture")])
+        } else {
+            None
+        })?;
+    }
+    if integration || reopen {
+        integration_test::schedule(&app, test_output.unwrap(), reopen);
+    }
     if self_test {
         self_test_schedule(&app, argument("--test-output"));
     }
@@ -1319,16 +1978,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     slint::run_event_loop()?;
+    app.finish_animation();
+    let saved = app.flush_save();
+    let session_ending = app.session_ending.get();
+    app.shell.borrow_mut().take();
     drop(app);
+    shell_menu::clear_handler();
+    dnd::clear_callbacks();
+    drop(_ole);
+    if session_ending {
+        if let Err(error) = saved {
+            eprintln!("结束会话保存失败：{error}");
+        }
+    } else {
+        saved?;
+    }
+    if integration || reopen {
+        integration_test::result()?;
+    }
     Ok(())
 }
 fn snapshot(ui: &DesktopBox, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let buffer = ui.window().take_snapshot()?;
-    let dot_x = (18.0 * ui.window().scale_factor()) as usize;
-    let dot_y = (22.0 * ui.window().scale_factor()) as usize;
+    let sample_x = (buffer.width() / 2) as usize;
+    let sample_y = (22.0 * ui.window().scale_factor()) as usize;
     let pixel = buffer
         .as_slice()
-        .get(dot_y * buffer.width() as usize + dot_x)
+        .get(sample_y * buffer.width() as usize + sample_x)
         .ok_or("无效标题像素位置")?;
     let file = std::fs::File::create(path)?;
     let mut encoder = png::Encoder::new(file, buffer.width(), buffer.height());
@@ -1337,9 +2013,9 @@ fn snapshot(ui: &DesktopBox, path: &std::path::Path) -> Result<(), Box<dyn std::
     encoder
         .write_header()?
         .write_image_data(buffer.as_bytes())?;
-    if pixel.b < 180 || pixel.g < 150 || pixel.r > 150 {
+    if pixel.a == 0 {
         return Err(format!(
-            "Slint 标题强调色实际渲染校验失败：pixel={pixel:?}, size={}x{}, scale={}",
+            "Slint 标题区域实际渲染校验失败：pixel={pixel:?}, size={}x{}, scale={}",
             buffer.width(),
             buffer.height(),
             ui.window().scale_factor()

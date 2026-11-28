@@ -7,17 +7,17 @@ component MenuAction inherits Rectangle {
     in property <bool> centered: false;
     callback activated;
     height: 32px;
-    border-radius: 6px;
-    background: root.selected ? #60cdff28 : touch.pressed ? #ffffff1c : touch.has-hover ? #ffffff0e : transparent;
+    border-radius: 7px;
+    background: root.selected ? #ffffff24 : touch.pressed ? #ffffff1c : touch.has-hover ? #ffffff10 : transparent;
     border-width: keys.has-focus ? 1px : 0px;
-    border-color: #60cdffb0;
+    border-color: #ffffff55;
     opacity: root.enabled ? 1 : 0.42;
     animate background { duration: 100ms; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     forward-focus: keys;
-    Text { x: root.centered ? 0px : 10px; width: parent.width - self.x; height: parent.height; text: root.text; color: #f7faff; font-size: 12px; horizontal-alignment: root.centered ? center : left; vertical-alignment: center; overflow: elide; }
+    Text { x: root.centered ? 0px : 10px; width: parent.width - self.x; height: parent.height; text: root.text; color: #f5f5f7; font-size: 12px; horizontal-alignment: root.centered ? center : left; vertical-alignment: center; overflow: elide; }
     keys := FocusScope {
         enabled: root.enabled;
         key-pressed(event) => { if (event.text == Key.Return || event.text == " ") { root.activated(); return accept; } return reject; }
@@ -25,7 +25,7 @@ component MenuAction inherits Rectangle {
     touch := TouchArea { enabled: root.enabled; clicked => { keys.focus(); root.activated(); } }
 }
 component SectionTitle inherits Text {
-    color: #aabbca;
+    color: #ebebf58c;
     font-size: 11px;
     height: 20px;
     vertical-alignment: center;
@@ -55,6 +55,7 @@ export component MenuSurface inherits Window {
     in-out property <float> blur-value: 24;
     in property <bool> blur-supported: true;
     in property <string> blur-status;
+    in property <string> save-status;
     in-out property <int> page: 0;
     in-out property <int> rename-kind: 0;
     in-out property <string> rename-text;
@@ -65,7 +66,7 @@ export component MenuSurface inherits Window {
     callback page-changed(int);
     callback request-close;
     private property <bool> blur-enabled: root.material < 2 && root.blur-supported;
-    private property <color> surface-color: root.material == 0 ? #27313db8 : root.material == 1 ? #1b233499 : #27313d;
+    private property <color> surface-color: root.material == 0 ? #1e1e22a8 : root.material == 1 ? #1e1e2280 : #222224;
     init => { Palette.color-scheme = ColorScheme.dark; keyboard.focus(); }
     public function reset-page() { root.page = 0; root.menu-scroll-y = 0px; keyboard.focus(); }
     function open-rename(kind: int) { root.rename-kind = kind; root.rename-text = kind == 0 ? root.box-name : root.tab-name; root.page = 1; root.page-changed(1); }
@@ -76,11 +77,11 @@ export component MenuSurface inherits Window {
         panel := Rectangle {
             width: parent.width;
             height: parent.height;
-            border-radius: 14px;
+            border-radius: 16px;
             clip: true;
             background: root.surface-color;
-            Rectangle { x: 0px; y: 0px; width: parent.width; height: 46px; background: #ffffff10; }
-            Text { x: 16px; y: 0px; width: parent.width - 82px; height: 46px; text: root.page == 1 ? "重命名" : root.page == 2 ? "关于 DesktopBox" : "盒子设置"; font-size: 13px; font-weight: 600; color: #f7faff; vertical-alignment: center; }
+            Rectangle { x: 16px; y: 45px; width: parent.width - 32px; height: 1px; background: #ffffff10; }
+            Text { x: 16px; y: 0px; width: parent.width - 82px; height: 46px; text: root.page == 1 ? "重命名" : root.page == 2 ? "关于 DesktopBox" : "盒子设置"; font-size: 13px; font-weight: 600; color: #f5f5f7; vertical-alignment: center; }
             MenuAction { x: parent.width - 58px; y: 7px; width: 46px; text: "完成"; centered: true; activated => { root.request-close(); } }
             if (root.page == 0): body := ScrollView {
                 x: 12px; y: 54px; width: parent.width - 24px; height: parent.height - 66px;
@@ -91,11 +92,12 @@ export component MenuSurface inherits Window {
                     width: body.visible-width;
                     height: self.min-height;
                     spacing: 4px;
-                    Text { text: root.box-name; color: #cddbeb; font-size: 11px; height: 22px; overflow: elide; }
+                    Text { text: root.box-name; color: #ebebf5c4; font-size: 11px; height: 22px; overflow: elide; }
                     MenuAction { text: "重命名盒子"; activated => { root.open-rename(0); } }
                     MenuAction { text: "重命名当前标签"; enabled: root.has-tabs; activated => { root.open-rename(1); } }
                     MenuAction { text: "新增标签"; activated => { root.command(3); } }
                     MenuAction { text: "将所选项目移到下一盒子"; enabled: root.can-transfer && root.has-selection; activated => { root.command(21); } }
+                    MenuAction { text: "刷新图标"; activated => { root.command(24); } }
                     Divider { }
                     SectionTitle { text: "外观"; }
                     Rectangle {
@@ -109,8 +111,8 @@ export component MenuSurface inherits Window {
                     }
                     HorizontalLayout {
                         height: 24px;
-                        Text { text: "模糊程度"; color: #f7faff; vertical-alignment: center; }
-                        Text { text: root.blur-value == 0 ? "关闭" : round(root.blur-value) + " / 96"; color: root.blur-enabled ? #60cdff : #aabbca; horizontal-alignment: right; vertical-alignment: center; }
+                        Text { text: "模糊程度"; color: #f5f5f7; vertical-alignment: center; }
+                        Text { text: root.blur-value == 0 ? "关闭" : round(root.blur-value) + " / 96"; color: root.blur-enabled ? #f5f5f7 : #ebebf58c; horizontal-alignment: right; vertical-alignment: center; }
                     }
                     Slider {
                         minimum: 0; maximum: 96; step: 1;
@@ -122,11 +124,11 @@ export component MenuSurface inherits Window {
                     }
                     HorizontalLayout {
                         height: 22px;
-                        Text { text: "关闭"; color: #aabbca; font-size: 10px; }
-                        MenuAction { text: "恢复 24"; enabled: root.blur-enabled; centered: true; height: 22px; activated => { root.blur-value = 24; root.blur-changed(24); } }
-                        Text { text: "强"; color: #aabbca; font-size: 10px; horizontal-alignment: right; }
+                        Text { text: "清晰"; color: #ebebf58c; font-size: 10px; }
+                        MenuAction { text: "恢复默认"; enabled: root.blur-enabled; centered: true; height: 22px; activated => { root.blur-value = 48; root.blur-changed(48); } }
+                        Text { text: "浓郁"; color: #ebebf58c; font-size: 10px; horizontal-alignment: right; }
                     }
-                    Text { text: root.blur-status != "" ? root.blur-status : root.material == 2 ? "实色样式不使用背景模糊" : root.blur-value == 0 ? "背景模糊已关闭 · 保留透明样式" : "实时 GPU 模糊 · 不改变透明度"; color: #aabbca; font-size: 10px; height: root.blur-status != "" ? 36px : 18px; wrap: word-wrap; }
+                    Text { text: root.blur-status != "" ? root.blur-status : root.material == 2 ? "实色样式不使用背景模糊" : root.blur-value == 0 ? "背景模糊已关闭 · 保留通透玻璃" : "平滑感知曲线 · 实时 GPU 模糊"; color: #ebebf58c; font-size: 10px; height: root.blur-status != "" ? 36px : 18px; wrap: word-wrap; }
                     Divider { }
                     SectionTitle { text: "布局"; }
                     Switch { text: "盒子吸附"; checked: root.snap-enabled; height: 28px; toggled => { root.command(13); } }
@@ -147,6 +149,7 @@ export component MenuSurface inherits Window {
                     }
                     Divider { }
                     MenuAction { text: "关于 / 退出预览"; activated => { root.page = 2; root.page-changed(2); } }
+                    if root.save-status != "": Text { text: "配置保存失败：" + root.save-status; color: #ffb4a9; font-size: 10px; wrap: word-wrap; }
                 }
             }
             if (root.page == 1): VerticalLayout {
@@ -177,6 +180,6 @@ export component MenuSurface inherits Window {
                 }
             }
         }
-        Rectangle { width: parent.width; height: parent.height; border-radius: 14px; border-width: (1 / root.pixel-scale) * 1px; border-color: #ffffff40; background: transparent; }
+        Rectangle { width: parent.width; height: parent.height; border-radius: 16px; border-width: (1 / root.pixel-scale) * 1px; border-color: #ffffff24; background: transparent; }
     }
 }

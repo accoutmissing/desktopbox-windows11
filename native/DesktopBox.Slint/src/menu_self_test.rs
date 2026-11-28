@@ -57,9 +57,26 @@ fn record(ui: &MenuSurface, output: &Option<PathBuf>, name: &str) -> TestResult 
 async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
     // Relative waits keep this sequence valid when COM/GPU initialization is slow.
     pause(1600).await;
+    // Fractional-DPI rounding must not turn a full-height viewport into a
+    // phantom scrollbar. The actual scroll range is authoritative.
+    let box_ui = &app.windows[1];
+    box_ui.set_collapsed(false);
+    box_ui.set_content_height(10_000.0);
+    box_ui.set_scroll_maximum(0.0);
+    require(!box_ui.get_scrollbar_visible(), "无滚动范围时出现白色竖线")?;
+    box_ui.set_scroll_maximum(100.0);
+    require(box_ui.get_scrollbar_visible(), "实际溢出时缺少滚动条")?;
+    box_ui.set_collapsed(true);
+    require(!box_ui.get_scrollbar_visible(), "折叠后仍保留滚动条")?;
+    app.publish();
+    require(
+        box_ui.get_scrollbar_visible() == (app.state.borrow().boxes[1].max_scroll() > 0),
+        "呈现层没有采用真实滚动范围",
+    )?;
     if let Some(folder) = &output {
         std::fs::create_dir_all(folder)?;
         snapshot(&app.windows[0], &folder.join("box-solid.png"))?;
+        snapshot(&app.windows[1], &folder.join("sparse-box.png"))?;
     }
     app.open_menu(0)?;
     for _ in 0..40 {
@@ -197,7 +214,7 @@ async fn checks(app: Rc<App>, output: Option<PathBuf>) -> TestResult {
     app.command(0, 12);
     app.backdrops.borrow().verify_blur(24.0, 0)?;
     println!(
-        "MENU-TEST OK: tool window, work clamp, zero removes backdrop, GPU 24/48/72/96, stable nonzero hosts, rename, short viewport, About, re-open, cleanup, stopped timers"
+        "MENU-TEST OK: overflow-only scrollbar, collapsed scrollbar hidden, tool window, work clamp, zero removes backdrop, GPU 24/48/72/96, stable nonzero hosts, rename, short viewport, About, re-open, cleanup, stopped timers"
     );
     slint::quit_event_loop()?;
     Ok(())

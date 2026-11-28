@@ -13,6 +13,31 @@ pub struct Display {
     pub bounds: RectI32,
     pub work: RectI32,
     pub dpi: u32,
+    pub device: [u16; 32],
+}
+impl Display {
+    pub fn device_name(&self) -> String {
+        String::from_utf16_lossy(
+            &self.device[..self.device.iter().position(|v| *v == 0).unwrap_or(32)],
+        )
+    }
+}
+fn project_placement(p: &desktopbox_core::config::BoxPlacement, display: Display) -> RectI32 {
+    let width = p.width.max(1);
+    let height = p.height.max(1);
+    let offset = |fraction: f64, available: i32| {
+        if fraction.is_finite() {
+            (fraction.clamp(0.0, 1.0) * available.max(0) as f64).round() as i32
+        } else {
+            0
+        }
+    };
+    RectI32::from_xywh(
+        display.work.left + offset(p.x_fraction, display.work.width() - width),
+        display.work.top + offset(p.y_fraction, display.work.height() - height),
+        width,
+        height,
+    )
 }
 
 pub fn edge_drag_candidate(
@@ -56,6 +81,7 @@ pub struct BoxState {
 #[derive(Clone, Copy, Debug)]
 pub struct EdgeDock {
     pub group: u64,
+    pub edge: layout::ScreenEdge,
     pub shown: RectI32,
     pub hidden: RectI32,
     pub revealed: bool,
@@ -215,6 +241,23 @@ impl BoxState {
             self.marquee = None;
         }
     }
+
+    pub fn remove_selected(&mut self) -> usize {
+        if self.selected.is_empty() {
+            return 0;
+        }
+        let ids = std::mem::take(&mut self.selected);
+        let items = self.items_mut();
+        let before = items.len();
+        items.retain(|item| !ids.contains(&item.id));
+        for (order, item) in items.iter_mut().enumerate() {
+            item.order = order as i32;
+        }
+        let removed = before - items.len();
+        self.anchor = None;
+        self.scroll = self.scroll.min(self.max_scroll());
+        removed
+    }
 }
 
 pub struct ResizeSession {
@@ -272,10 +315,24 @@ impl AppState {
                     config.height.round().max(1.0) as i32,
                 );
                 let bounds: Vec<_> = displays.iter().map(|d| d.bounds).collect();
-                let display = displays[desktopbox_core::geometry::monitor_with_largest_overlap(
-                    rect, &bounds,
-                )
-                .unwrap_or(0)];
+                let index = config
+                    .placement
+                    .as_ref()
+                    .and_then(|p| {
+                        displays.iter().position(|d| {
+                            !p.monitor_device.is_empty()
+                                && d.device_name().eq_ignore_ascii_case(&p.monitor_device)
+                        })
+                    })
+                    .or_else(|| {
+                        desktopbox_core::geometry::monitor_with_largest_overlap(rect, &bounds)
+                    })
+                    .unwrap_or(0);
+                let display = displays[index];
+                let rect = config
+                    .placement
+                    .as_ref()
+                    .map_or(rect, |p| project_placement(p, display));
                 let mut rect = rect.clamp_inside(display.work, layout::px(12, display.dpi));
                 if config.is_collapsed {
                     rect.bottom = rect.top + layout::px(layout::HEADER, display.dpi);
@@ -293,12 +350,223 @@ impl AppState {
                 }
             })
             .collect();
-        Ok(Self {
+        let mut state = Self {
             source: config,
             boxes,
             resize: None,
             next_edge_group: 0,
-        })
+        };
+        if let Some(session) = state
+            .source
+            .source_document
+            .as_ref()
+            .and_then(|d| d.get("slintSession"))
+        {
+            for b in &mut state.boxes {
+                if let Some(id) = session
+                    .get(&b.config.id)
+                    .and_then(|v| v.get("activeTabId"))
+                    .and_then(|v| v.as_str())
+                {
+                    b.active_tab = b.config.tabs.iter().position(|t| t.id == id).unwrap_or(0);
+                }
+            }
+        }
+        state.restore_edges();
+        Ok(state)
+    }
+
+    fn restore_edges(&mut self) {
+        let mut groups: std::collections::BTreeMap<(u64, String), Vec<usize>> = Default::default();
+        let session = self
+            .source
+            .source_document
+            .as_ref()
+            .and_then(|d| d.get("slintSession"));
+        for (i, b) in self.boxes.iter().enumerate() {
+            if let Some(group) = session
+                .and_then(|s| s.get(&b.config.id))
+                .and_then(|s| s.get("edgeGroup"))
+                .and_then(serde_json::Value::as_u64)
+            {
+                groups
+                    .entry((group, b.display.device_name()))
+                    .or_default()
+                    .push(i);
+            }
+        }
+        for indices in groups.values() {
+            let first = indices[0];
+            let edge_name = |i: usize| {
+                session
+                    .and_then(|s| s.get(&self.boxes[i].config.id))
+                    .and_then(|s| s.get("edge"))
+                    .and_then(serde_json::Value::as_str)
+            };
+            let edge = match edge_name(first) {
+                Some("left") => layout::ScreenEdge::Left,
+                Some("top") => layout::ScreenEdge::Top,
+                Some("right") => layout::ScreenEdge::Right,
+                _ => continue,
+            };
+            let display = self.boxes[first].display;
+            if indices.iter().any(|i| {
+                self.boxes[*i].display.bounds != display.bounds || edge_name(*i) != edge_name(first)
+            }) {
+                continue;
+            }
+            let rects: Vec<_> = self.boxes.iter().map(|b| b.rect).collect();
+            let delta = layout::edge_hidden_delta(
+                &rects,
+                indices,
+                edge,
+                display.work,
+                layout::px(8, display.dpi),
+            );
+            self.next_edge_group += 1;
+            for i in indices {
+                let shown = self.boxes[*i].rect;
+                self.boxes[*i].edge_dock = Some(EdgeDock {
+                    group: self.next_edge_group,
+                    edge,
+                    shown,
+                    hidden: shown.offset(delta.0, delta.1),
+                    revealed: false,
+                });
+                self.boxes[*i].rect = shown.offset(delta.0, delta.1);
+            }
+        }
+    }
+
+    pub fn commit_layout(&mut self) {
+        for b in &mut self.boxes {
+            let rect = b.edge_dock.map_or(b.rect, |d| d.shown);
+            let mut expected = b
+                .config
+                .placement
+                .as_ref()
+                .map(|p| project_placement(p, b.display))
+                .unwrap_or_else(|| {
+                    RectI32::from_xywh(
+                        b.config.x.round() as i32,
+                        b.config.y.round() as i32,
+                        b.config.width.round() as i32,
+                        b.config.height.round() as i32,
+                    )
+                })
+                .clamp_inside(b.display.work, layout::px(12, b.display.dpi));
+            if b.config.is_collapsed {
+                expected.bottom = expected.top + layout::px(layout::HEADER, b.display.dpi);
+            }
+            // Passive work-area changes must not overwrite the canonical saved
+            // geometry for a disconnected monitor or a smaller resolution.
+            if rect == expected {
+                continue;
+            }
+            let fraction = |start: i32, origin: i32, available: i32| {
+                if available > 0 {
+                    ((start - origin) as f64 / available as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+            b.config.placement = Some(desktopbox_core::config::BoxPlacement {
+                monitor_device: b.display.device_name(),
+                x_fraction: fraction(
+                    rect.left,
+                    b.display.work.left,
+                    b.display.work.width() - rect.width(),
+                ),
+                y_fraction: fraction(
+                    rect.top,
+                    b.display.work.top,
+                    b.display.work.height() - rect.height(),
+                ),
+                width: rect.width(),
+                height: rect.height(),
+            });
+            b.config.x = rect.left as f64;
+            b.config.y = rect.top as f64;
+            b.config.width = rect.width() as f64;
+            b.config.height = rect.height() as f64;
+        }
+    }
+    pub fn snapshot(&self) -> AppConfig {
+        let mut config = self.source.clone();
+        config.boxes = self.boxes.iter().map(|b| b.config.clone()).collect();
+        let doc = config
+            .source_document
+            .get_or_insert_with(|| serde_json::json!({}));
+        if !doc.is_object() {
+            *doc = serde_json::json!({});
+        }
+        let session = doc
+            .as_object_mut()
+            .unwrap()
+            .entry("slintSession")
+            .or_insert_with(|| serde_json::json!({}));
+        if !session.is_object() {
+            *session = serde_json::json!({});
+        }
+        for b in &self.boxes {
+            let entry = &mut session[&b.config.id];
+            if !entry.is_object() {
+                *entry = serde_json::json!({});
+            }
+            entry["activeTabId"] =
+                serde_json::json!(b.config.tabs.get(b.active_tab).map(|t| &t.id));
+            if let Some(dock) = b.edge_dock {
+                entry["edgeGroup"] = serde_json::json!(dock.group);
+                entry["edge"] = serde_json::json!(match dock.edge {
+                    layout::ScreenEdge::Left => "left",
+                    layout::ScreenEdge::Top => "top",
+                    layout::ScreenEdge::Right => "right",
+                });
+            } else {
+                let object = entry.as_object_mut().unwrap();
+                object.remove("edgeGroup");
+                object.remove("edge");
+            }
+        }
+        config
+    }
+
+    pub fn reconcile_index(&mut self, snapshot: &desktopbox_core::index::Snapshot) -> bool {
+        // A reference deliberately moved into a manual box must not reappear in
+        // the organizer after the next filesystem notification. No file moves.
+        let normalize = |path: &str| {
+            path.replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase()
+        };
+        let manual: HashSet<_> = self
+            .boxes
+            .iter()
+            .filter(|b| b.config.key.as_deref() != Some("box.organize"))
+            .flat_map(|b| {
+                b.config
+                    .items
+                    .iter()
+                    .chain(b.config.tabs.iter().flat_map(|t| &t.items))
+            })
+            .map(|item| normalize(&item.target_path))
+            .collect();
+        let mut filtered = snapshot.clone();
+        filtered
+            .entries
+            .retain(|entry| !manual.contains(&normalize(&entry.path.to_string_lossy())));
+        let mut changed = false;
+        for b in &mut self.boxes {
+            let active_id = b.config.tabs.get(b.active_tab).map(|t| t.id.clone());
+            changed |= desktopbox_core::index::reconcile(&mut b.config, &filtered);
+            if let Some(id) = active_id {
+                b.active_tab = b.config.tabs.iter().position(|t| t.id == id).unwrap_or(0);
+            }
+            let ids: HashSet<_> = b.items().iter().map(|i| i.id.clone()).collect();
+            b.selected.retain(|id| ids.contains(id));
+            b.scroll = b.scroll.clamp(0, b.max_scroll());
+        }
+        changed
     }
 
     pub fn capture_edge_group(&self, active: usize) -> Vec<(usize, RectI32)> {
@@ -387,6 +655,7 @@ impl AppState {
             self.boxes[i].rect = shown;
             self.boxes[i].edge_dock = Some(EdgeDock {
                 group,
+                edge,
                 shown,
                 hidden: shown.offset(delta.0, delta.1),
                 revealed: true,
@@ -584,8 +853,95 @@ impl AppState {
         self.boxes[source].selected.clear();
         count
     }
+
+    pub fn add_dropped_items(&mut self, target: usize, items: Vec<BoxItemConfig>) -> usize {
+        let Some(box_state) = self.boxes.get_mut(target) else {
+            return 0;
+        };
+        let mut added = 0;
+        let dest = box_state.items_mut();
+        for mut item in items {
+            if item.target_path.trim().is_empty() {
+                continue;
+            }
+            if dest
+                .iter()
+                .any(|existing| existing.target_path.eq_ignore_ascii_case(&item.target_path))
+            {
+                continue;
+            }
+            item.order = dest.len() as i32;
+            dest.push(item);
+            added += 1;
+        }
+        added
+    }
+
+    pub fn transfer_items(
+        &mut self,
+        source: usize,
+        target: usize,
+        ids: &[String],
+        copy: bool,
+    ) -> usize {
+        if source == target
+            || source >= self.boxes.len()
+            || target >= self.boxes.len()
+            || ids.is_empty()
+        {
+            return 0;
+        }
+        let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut moving: Vec<_> = self.boxes[source]
+            .items()
+            .iter()
+            .filter(|item| id_set.contains(item.id.as_str()))
+            .cloned()
+            .collect();
+        if moving.is_empty() {
+            return 0;
+        }
+        if !copy {
+            let src_items = self.boxes[source].items_mut();
+            src_items.retain(|item| !id_set.contains(item.id.as_str()));
+            for (order, item) in src_items.iter_mut().enumerate() {
+                item.order = order as i32;
+            }
+        } else {
+            for item in &mut moving {
+                item.id = management::new_id();
+            }
+        }
+        self.boxes[source].selected.clear();
+        self.boxes[source].anchor = None;
+        self.boxes[source].scroll = self.boxes[source].scroll.min(self.boxes[source].max_scroll());
+        let dest = self.boxes[target].items_mut();
+        let mut transferred = 0;
+        for mut item in moving {
+            if !item.target_path.is_empty()
+                && dest
+                    .iter()
+                    .any(|existing| existing.target_path.eq_ignore_ascii_case(&item.target_path))
+            {
+                continue;
+            }
+            item.order = dest.len() as i32;
+            dest.push(item);
+            transferred += 1;
+        }
+        transferred
+    }
 }
 
+pub fn fresh(display: Display) -> AppConfig {
+    let mut config = demo(display);
+    config.boxes.truncate(1);
+    config.boxes[0].items.clear();
+    config.boxes[0].tabs.clear();
+    config.boxes[0].key = Some("box.organize".into());
+    config.settings.use_acrylic_style = true;
+    config
+}
 pub fn demo(display: Display) -> AppConfig {
     let dpi = display.dpi;
     let mut first = management::new_box("桌面整理");
@@ -650,10 +1006,98 @@ mod tests {
             bounds: RectI32::from_xywh(-1200, 0, 1200, 1000),
             work: RectI32::from_xywh(-1200, 0, 1200, 960),
             dpi: 144,
+            device: [0; 32],
         }
     }
     fn state() -> AppState {
         AppState::new(demo(display()), &[display()]).unwrap()
+    }
+    #[test]
+    fn auto_index_does_not_readd_references_moved_into_manual_boxes() {
+        let mut s = state();
+        s.boxes[0].config.key = Some("box.organize".into());
+        s.boxes[0].config.tabs.clear();
+        let root = std::path::PathBuf::from("C:\\isolated-desktop");
+        let path = root.join("file.txt");
+        let snapshot = desktopbox_core::index::Snapshot {
+            roots: vec![root],
+            entries: vec![desktopbox_core::index::Entry {
+                path: path.clone(),
+                directory: false,
+                size: 1,
+            }],
+        };
+        assert!(s.reconcile_index(&snapshot));
+        s.boxes[0].active_tab = 0;
+        s.boxes[0].select(0, false, false);
+        assert_eq!(s.move_selection_to_next(0, false), 1);
+        assert!(!s.reconcile_index(&snapshot));
+        assert!(s.boxes[0].items().is_empty());
+        assert_eq!(
+            s.boxes[1].items().last().unwrap().target_path,
+            path.to_string_lossy()
+        );
+    }
+    #[test]
+    fn canonical_placement_survives_smaller_or_missing_monitor_and_collapsed_restart() {
+        let mut home = display();
+        for (to, from) in home.device.iter_mut().zip("DISPLAY-home".encode_utf16()) {
+            *to = from;
+        }
+        let mut s = AppState::new(demo(home), &[home]).unwrap();
+        s.boxes[0].rect = s.boxes[0].rect.offset(70, 70);
+        s.commit_layout();
+        let canonical = s.boxes[0].config.placement.clone().unwrap();
+        let old = s.boxes[0].rect;
+        let mut small = home;
+        small.work = RectI32::from_xywh(-1200, 0, 620, 580);
+        small.bounds = small.work;
+        for missing in [false, true] {
+            let mut temporary = small;
+            if missing {
+                temporary.device = [0; 32];
+            }
+            let mut smaller = AppState::new(s.snapshot(), &[temporary]).unwrap();
+            smaller.commit_layout();
+            assert_eq!(smaller.boxes[0].config.placement.as_ref(), Some(&canonical));
+            let back = AppState::new(smaller.snapshot(), &[home]).unwrap();
+            assert_eq!(back.boxes[0].rect, old);
+        }
+        s.boxes[0].config.is_collapsed = true;
+        s.boxes[0].rect.bottom = s.boxes[0].rect.top + layout::px(layout::HEADER, home.dpi);
+        for _ in 0..8 {
+            s.commit_layout();
+            assert_eq!(s.boxes[0].config.placement.as_ref(), Some(&canonical));
+            let before = s.boxes[0].rect;
+            s = AppState::new(s.snapshot(), &[home]).unwrap();
+            assert_eq!(s.boxes[0].rect, before);
+        }
+    }
+    #[test]
+    fn hidden_edge_session_restores_shown_geometry_not_offscreen_pixels() {
+        for edge in [
+            layout::ScreenEdge::Left,
+            layout::ScreenEdge::Top,
+            layout::ScreenEdge::Right,
+        ] {
+            let mut s = state();
+            let captured = s.capture_edge_group(0);
+            let targets = s.dock_edge(0, &captured, edge);
+            apply_plan(&mut s, targets);
+            s.commit_layout();
+            let before: Vec<_> = s.boxes.iter().map(|b| b.edge_dock.unwrap().shown).collect();
+            let mut restored = AppState::new(s.snapshot(), &[display()]).unwrap();
+            for (b, shown) in restored.boxes.iter().zip(before) {
+                let dock = b.edge_dock.unwrap();
+                assert_eq!(dock.shown, shown);
+                assert_eq!(dock.edge, edge);
+                assert!(!dock.revealed);
+                assert_eq!(b.rect, dock.hidden);
+            }
+            restored.undock_edge(0);
+            let normal = AppState::new(restored.snapshot(), &[display()]).unwrap();
+            assert!(normal.boxes.iter().all(|b| b.edge_dock.is_none()));
+        }
     }
     fn apply_plan(state: &mut AppState, rects: Vec<RectI32>) {
         for (b, rect) in state.boxes.iter_mut().zip(rects) {
@@ -734,6 +1178,7 @@ mod tests {
             bounds: RectI32::from_xywh(0, 0, 1920, 1080),
             work: RectI32::from_xywh(0, 0, 1920, 1040),
             dpi: 96,
+            device: [0; 32],
         };
         let start = RectI32::from_xywh(-(home.dpi as i32) - 18, 60, home.dpi as i32, 150);
         let desired = start.offset(80, 0);
@@ -853,5 +1298,26 @@ mod tests {
         assert_eq!(tiles.last().unwrap().0, 49);
         b.select(tiles[0].0, false, false);
         assert!(b.selected.contains(&b.items()[tiles[0].0].id));
+    }
+
+    #[test]
+    fn remove_selected_and_drop_deduplicate_and_transfer_between_boxes() {
+        let mut s = state();
+        let dropped = BoxItemConfig {
+            id: "drop-1".into(),
+            target_path: "C:\\Temp\\Example.txt".into(),
+            display_name: "Example.txt".into(),
+            ..Default::default()
+        };
+        assert_eq!(s.add_dropped_items(0, vec![dropped.clone()]), 1);
+        assert_eq!(s.add_dropped_items(0, vec![dropped]), 0);
+        let id = s.boxes[0].items().last().unwrap().id.clone();
+        assert_eq!(s.transfer_items(0, 1, std::slice::from_ref(&id), false), 1);
+        assert!(!s.boxes[0].items().iter().any(|i| i.id == id));
+        assert!(s.boxes[1].items().iter().any(|i| i.id == id));
+        let last = s.boxes[1].items().len() - 1;
+        s.boxes[1].select(last, false, false);
+        assert_eq!(s.boxes[1].remove_selected(), 1);
+        assert!(!s.boxes[1].items().iter().any(|i| i.id == id));
     }
 }

@@ -187,4 +187,28 @@ mod tests {
         );
         assert_eq!(clip_region(native, native, false), None);
     }
+    #[test]
+    fn settled_hit_regions_cover_only_the_strip_on_each_edge() {
+        // Negative monitor origin and 144-DPI 8-DIP strips stay physical/local.
+        let native = RectI32::from_xywh(-1920, -1080, 660, 525);
+        for (strip, expected) in [
+            (
+                RectI32::from_xywh(-1920, -1080, 12, 525),
+                RectI32::from_xywh(0, 0, 12, 525),
+            ),
+            (
+                RectI32::from_xywh(-1272, -1080, 12, 525),
+                RectI32::from_xywh(648, 0, 12, 525),
+            ),
+            (
+                RectI32::from_xywh(-1920, -1080, 660, 12),
+                RectI32::from_xywh(0, 0, 660, 12),
+            ),
+        ] {
+            assert_eq!(clip_region(strip, native, false), Some(expected));
+            assert!(!expected.contains(330, 262));
+            assert_eq!(clip_region(strip, native, true), None);
+            assert_eq!(clip_region(native, native, false), None);
+        }
+    }
 }

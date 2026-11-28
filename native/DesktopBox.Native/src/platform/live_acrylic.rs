@@ -64,7 +64,7 @@ pub const MIN_BLUR_AMOUNT: f32 = 0.0;
 pub const MAX_BLUR_AMOUNT: f32 = 96.0;
 const BLUR_EFFECT_NAME: &str = "Blur";
 const BLUR_PROPERTY_NAME: &str = "Blur.BlurAmount";
-const CORNER_RADIUS_DIP: f32 = 14.0;
+const CORNER_RADIUS_DIP: f32 = 16.0;
 const E_INVALIDARG_HR: HRESULT = HRESULT(0x80070057u32 as i32);
 
 struct WinRtGuard;
@@ -138,8 +138,8 @@ impl IGraphicsEffectD2D1Interop_Impl for GaussianBlurEffect_Impl {
     fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
         let value = match index {
             0 => PropertyValue::CreateSingle(self.blur_amount)?,
-            // Speed optimization minimizes active drag cost. Hard border avoids
-            // transparent sampling at the geometric clip.
+            // Speed optimization avoids DWM HostBackdrop frame flicker under animated OpenGL overlays.
+            // Hard border avoids transparent sampling at the geometric clip.
             1 => PropertyValue::CreateUInt32(0)?,
             2 => PropertyValue::CreateUInt32(1)?,
             _ => return Err(Error::from_hresult(E_INVALIDARG_HR)),
@@ -286,6 +286,8 @@ struct LiveBoxVisual {
     container: ContainerVisual,
     background: SpriteVisual,
     clip_geometry: CompositionRoundedRectangleGeometry,
+    rect: RectI32,
+    dpi: u32,
 }
 
 pub struct LiveBackdropHost {
@@ -319,6 +321,38 @@ impl LiveBackdropHost {
         &mut self,
         boxes: impl IntoIterator<Item = (&'a str, RectI32)>,
     ) -> Result<()> {
+        self.sync_visuals(boxes, true)
+    }
+
+    /// Standalone non-interactive backdrop: the target stays inside its home
+    /// display and the compositor clips translated visuals to that target.
+    /// Do not resize/reclip the HWND each animation frame. Both HWNDs must
+    /// receive their settled activation-strip region separately: disabled and
+    /// HTTRANSPARENT windows are not general cross-process click-through.
+    #[cfg(feature = "native-backdrop")]
+    pub fn sync_surface(&mut self, surface: RectI32) -> Result<()> {
+        self.sync_visuals([("surface", surface)], false)
+    }
+
+    /// Standalone host region, in physical window-local coordinates. Call only
+    /// when entering/leaving a transition or settling at an edge, not each tick.
+    /// None restores the complete drawable without resizing the GPU target.
+    #[cfg(feature = "native-backdrop")]
+    pub fn set_surface_region(&self, region: Option<RectI32>) -> Result<()> {
+        if let Some(region) = region {
+            unsafe { self.sync_window_region([region]) }
+        } else if unsafe { SetWindowRgn(self.hwnd, None, false) } == 0 {
+            Err(Error::from_thread())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn sync_visuals<'a>(
+        &mut self,
+        boxes: impl IntoIterator<Item = (&'a str, RectI32)>,
+        update_region: bool,
+    ) -> Result<()> {
         let boxes: Vec<_> = boxes.into_iter().collect();
         let live_ids: HashSet<_> = boxes.iter().map(|(id, _)| *id).collect();
         let removed: Vec<_> = self
@@ -349,6 +383,8 @@ impl LiveBackdropHost {
                         container,
                         background,
                         clip_geometry: geometry,
+                        rect: RectI32::from_xywh(0, 0, 0, 0),
+                        dpi: 0,
                     },
                 );
             }
@@ -359,30 +395,36 @@ impl LiveBackdropHost {
             let width = rect.width().max(1) as f32;
             let height = rect.height().max(1) as f32;
             let radius = CORNER_RADIUS_DIP * self.dpi as f32 / 96.0;
-            visual.container.SetOffset(Vector3 {
-                X: rect.left as f32,
-                Y: rect.top as f32,
-                Z: 0.0,
-            })?;
-            visual.container.SetSize(Vector2 {
-                X: width,
-                Y: height,
-            })?;
-            visual.background.SetSize(Vector2 {
-                X: width,
-                Y: height,
-            })?;
-            visual.clip_geometry.SetSize(Vector2 {
-                X: width,
-                Y: height,
-            })?;
-            visual.clip_geometry.SetCornerRadius(Vector2 {
-                X: radius,
-                Y: radius,
-            })?;
+            if visual.rect != rect {
+                visual.container.SetOffset(Vector3 {
+                    X: rect.left as f32,
+                    Y: rect.top as f32,
+                    Z: 0.0,
+                })?;
+            }
+            if visual.rect.width() != rect.width()
+                || visual.rect.height() != rect.height()
+                || visual.dpi != self.dpi
+            {
+                let size = Vector2 {
+                    X: width,
+                    Y: height,
+                };
+                visual.container.SetSize(size)?;
+                visual.background.SetSize(size)?;
+                visual.clip_geometry.SetSize(size)?;
+                visual.clip_geometry.SetCornerRadius(Vector2 {
+                    X: radius,
+                    Y: radius,
+                })?;
+            }
+            visual.rect = rect;
+            visual.dpi = self.dpi;
         }
-        unsafe {
-            self.sync_window_region(boxes.iter().map(|(_, rect)| *rect))?;
+        if update_region {
+            unsafe {
+                self.sync_window_region(boxes.iter().map(|(_, rect)| *rect))?;
+            }
         }
         Ok(())
     }
@@ -440,8 +482,15 @@ impl LiveBackdropHost {
     /// # Safety
     /// `content_hwnd` must remain valid on the creating UI thread.
     pub unsafe fn show_behind(&self, content_hwnd: HWND, visible: bool) -> Result<()> {
-        use windows::Win32::UI::WindowsAndMessaging::SWP_NOOWNERZORDER;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GW_HWNDNEXT, GetWindow, IsWindowVisible, SWP_NOOWNERZORDER,
+        };
         if visible {
+            if unsafe { IsWindowVisible(self.hwnd).as_bool() }
+                && unsafe { GetWindow(content_hwnd, GW_HWNDNEXT).ok() } == Some(self.hwnd)
+            {
+                return Ok(());
+            }
             unsafe {
                 SetWindowPos(
                     self.hwnd,
@@ -475,6 +524,26 @@ impl LiveBackdropHost {
                 bounds.width().max(1),
                 bounds.height().max(1),
                 SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Move a fixed-size standalone target without issuing a resize/root-size
+    /// update. The compositor visual owns the animation within that target.
+    /// # Safety
+    /// Called on the creating UI thread; coordinates are physical pixels.
+    #[cfg(feature = "native-backdrop")]
+    pub unsafe fn set_position(&self, x: i32, y: i32) -> Result<()> {
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
             )?;
         }
         Ok(())

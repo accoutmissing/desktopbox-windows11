@@ -100,7 +100,7 @@ impl IndexWatcher {
     pub fn start(listener: HWND) -> Result<Self> {
         Self::start_for_roots(listener, roots())
     }
-    fn start_for_roots(listener: HWND, roots: Vec<PathBuf>) -> Result<Self> {
+    pub fn start_for_roots(listener: HWND, roots: Vec<PathBuf>) -> Result<Self> {
         let stop = unsafe { CreateEventW(None, true, false, None)? };
         let stop_value = stop.0 as usize;
         let listener_value = listener.0 as usize;
