@@ -1,0 +1,659 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="DesktopBox.WinUI.Views.BoxWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:DesktopBox.WinUI.Models">
+    <Grid x:Name="RootGrid"
+          AllowDrop="True"
+          DragOver="RootGrid_DragOver"
+          Drop="RootGrid_Drop"
+          PointerEntered="RootGrid_PointerEntered"
+          PointerExited="RootGrid_PointerExited"
+          KeyDown="RootGrid_KeyDown">
+        <Grid.Resources>
+            <!-- 0: Large Icons -->
+            <ItemsPanelTemplate x:Key="LargeIconsPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="104" ItemHeight="100" />
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="LargeIconsTemplate" x:DataType="models:BoxItemConfig">
+                <StackPanel Width="96" Height="92" Padding="4" Spacing="4" HorizontalAlignment="Center">
+                    <Grid Width="48" Height="48" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="36" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                        <Image Width="48" Height="48" Stretch="Uniform"
+                               Source="{x:Bind IconSource, Mode=OneWay}"
+                               Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind DisplayName}" FontSize="12" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+            </DataTemplate>
+
+            <!-- 1: Medium Icons (Default) -->
+            <ItemsPanelTemplate x:Key="MediumIconsPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="88" ItemHeight="84" />
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="MediumIconsTemplate" x:DataType="models:BoxItemConfig">
+                <StackPanel Width="82" Height="78" Padding="4" Spacing="4" HorizontalAlignment="Center">
+                    <Grid Width="36" Height="36" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                        <Image Width="36" Height="36" Stretch="Uniform"
+                               Source="{x:Bind IconSource, Mode=OneWay}"
+                               Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind DisplayName}" FontSize="11" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+            </DataTemplate>
+
+            <!-- 2: Small Icons -->
+            <ItemsPanelTemplate x:Key="SmallIconsPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="72" ItemHeight="68" />
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="SmallIconsTemplate" x:DataType="models:BoxItemConfig">
+                <StackPanel Width="66" Height="62" Padding="3" Spacing="3" HorizontalAlignment="Center">
+                    <Grid Width="24" Height="24" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                        <Image Width="24" Height="24" Stretch="Uniform"
+                               Source="{x:Bind IconSource, Mode=OneWay}"
+                               Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind DisplayName}" FontSize="10" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="WrapWholeWords" />
+                </StackPanel>
+            </DataTemplate>
+
+            <!-- 3: Compact List -->
+            <ItemsPanelTemplate x:Key="ListPanel">
+                <ItemsStackPanel Orientation="Vertical" />
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="ListTemplate" x:DataType="models:BoxItemConfig">
+                <Grid Height="30" Padding="6,2" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="20" Height="20" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                        <Image Width="20" Height="20" Stretch="Uniform"
+                               Source="{x:Bind IconSource, Mode=OneWay}"
+                               Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{x:Bind DisplayName}" FontSize="12"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- 4: Details (Multi-column) -->
+            <DataTemplate x:Key="DetailsTemplate" x:DataType="models:BoxItemConfig">
+                <Grid Height="28" Padding="6,2" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="18" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="108" />
+                        <ColumnDefinition Width="62" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="18" Height="18" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                        <Image Width="18" Height="18" Stretch="Uniform"
+                               Source="{x:Bind IconSource, Mode=OneWay}"
+                               Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{x:Bind DisplayName}" FontSize="11.5"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind ModifiedDisplay, Mode=OneWay}" FontSize="10.5" Opacity="0.7"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    <TextBlock Grid.Column="3" Text="{x:Bind SizeDisplay, Mode=OneWay}" FontSize="10.5" Opacity="0.7"
+                               HorizontalAlignment="Right" VerticalAlignment="Center" MaxLines="1" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- 5: Tiles -->
+            <ItemsPanelTemplate x:Key="TilesPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="188" ItemHeight="56" />
+            </ItemsPanelTemplate>
+            <DataTemplate x:Key="TilesTemplate" x:DataType="models:BoxItemConfig">
+                <Grid Width="180" Height="50" Padding="6,4" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="36" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="36" Height="36" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8A5;" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Visibility="{x:Bind FallbackVisibility, Mode=OneWay}" />
+                        <Image Width="36" Height="36" Stretch="Uniform"
+                               Source="{x:Bind IconSource, Mode=OneWay}"
+                               Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="{x:Bind DisplayName}" FontSize="11.5" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" MaxLines="1" />
+                        <TextBlock Text="{x:Bind TileSubtitle, Mode=OneWay}" FontSize="10" Opacity="0.68"
+                                   TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    </StackPanel>
+                </Grid>
+            </DataTemplate>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 44px Fluent 2 Draggable Header -->
+        <Grid x:Name="HeaderBar" Grid.Row="0" Padding="12,0,8,0" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="PortalBackButton"
+                    Grid.Column="0"
+                    Visibility="Collapsed"
+                    Content="&#xE72B;"
+                    FontFamily="Segoe Fluent Icons"
+                    Width="28" Height="28" Padding="0" Margin="0,0,6,0"
+                    Background="Transparent" BorderThickness="0"
+                    Click="PortalBackButton_Click" />
+
+            <TextBlock x:Name="TitleText"
+                       Grid.Column="1"
+                       VerticalAlignment="Center"
+                       FontSize="13" FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" />
+
+            <StackPanel x:Name="HeaderButtonsPanel" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <Button x:Name="MenuButton"
+                        Content="&#xE712;"
+                        FontFamily="Segoe Fluent Icons"
+                        ToolTipService.ToolTip="管理与设置"
+                        Width="28" Height="28" Padding="0"
+                        Background="Transparent" BorderThickness="0">
+                    <Button.Flyout>
+                        <Flyout x:Name="BoxMenuFlyout"
+                                Placement="BottomEdgeAlignedRight"
+                                Opened="BoxMenuFlyout_Opened"
+                                Closed="BoxMenuFlyout_Closed">
+                            <Flyout.FlyoutPresenterStyle>
+                                <Style TargetType="FlyoutPresenter">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="CornerRadius" Value="14" />
+                                    <Setter Property="MinWidth" Value="344" />
+                                    <Setter Property="MaxWidth" Value="344" />
+                                    <Setter Property="BorderThickness" Value="1" />
+                                    <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                </Style>
+                            </Flyout.FlyoutPresenterStyle>
+
+                            <Grid x:Name="SettingsRoot" Width="344" RenderTransformOrigin="0.5,0">
+                                <Grid.RenderTransform>
+                                    <CompositeTransform x:Name="SettingsRootTransform" />
+                                </Grid.RenderTransform>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <!-- Top Popover Header -->
+                                <Grid Grid.Row="0" Padding="16,14,16,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="1">
+                                        <TextBlock x:Name="SettingsTitleText" Text="盒子设置" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock Text="DesktopBox · 实时生效" FontSize="11" Opacity="0.58" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1" VerticalAlignment="Center" CornerRadius="10" Padding="8,3"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                        <TextBlock Text="v0.6" FontSize="10.5" Opacity="0.72" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+
+                                <!-- Segmented 3-Tab Switcher with Animated Pill -->
+                                <Border Grid.Row="1" Margin="14,0,14,10" Padding="3" CornerRadius="10"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                    <Grid x:Name="SettingsTabTrack" Height="30">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border x:Name="SettingsTabPill"
+                                                Grid.Column="0"
+                                                CornerRadius="7"
+                                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform x:Name="SettingsTabPillTransform" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                        <Button x:Name="TabQuickBtn" Grid.Column="0" Tag="0" Click="SettingsTab_Click"
+                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                Background="Transparent" BorderThickness="0" Padding="0">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                                <FontIcon Glyph="&#xE74C;" FontSize="12" />
+                                                <TextBlock Text="快捷" FontSize="12" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="TabLookBtn" Grid.Column="1" Tag="1" Click="SettingsTab_Click"
+                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                Background="Transparent" BorderThickness="0" Padding="0">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                                <FontIcon Glyph="&#xE790;" FontSize="12" />
+                                                <TextBlock Text="外观" FontSize="12" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="TabBehaviorBtn" Grid.Column="2" Tag="2" Click="SettingsTab_Click"
+                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                Background="Transparent" BorderThickness="0" Padding="0">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                                <FontIcon Glyph="&#xE713;" FontSize="12" />
+                                                <TextBlock Text="行为" FontSize="12" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Tab Content Host -->
+                                <ScrollViewer Grid.Row="2" MaxHeight="440" VerticalScrollBarVisibility="Auto">
+                                    <Grid x:Name="SettingsContentHost" Padding="14,0,14,14">
+                                        <Grid.RenderTransform>
+                                            <TranslateTransform x:Name="SettingsContentTransform" />
+                                        </Grid.RenderTransform>
+
+                                        <!-- TAB 0: 快捷管理 -->
+                                        <StackPanel x:Name="PanelQuick" Spacing="10">
+                                            <!-- 2x3 Icon Tile Grid -->
+                                            <Grid ColumnSpacing="8" RowSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <Button Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" Height="46"
+                                                        CornerRadius="10" HorizontalContentAlignment="Left" Padding="12,0"
+                                                        Click="NewBox_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                                        <TextBlock Text="新建盒子" FontSize="12.5" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" Height="46"
+                                                        CornerRadius="10" HorizontalContentAlignment="Left" Padding="12,0"
+                                                        Click="TidyDesktop_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE8CB;" FontSize="14" />
+                                                        <TextBlock Text="一键整理" FontSize="12.5" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" Height="46"
+                                                        CornerRadius="10" HorizontalContentAlignment="Left" Padding="12,0"
+                                                        Click="FolderPortal_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                                        <TextBlock Text="文件夹映射" FontSize="12.5" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Height="46"
+                                                        CornerRadius="10" HorizontalContentAlignment="Left" Padding="12,0"
+                                                        Click="SystemIcons_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE7F4;" FontSize="14" />
+                                                        <TextBlock Text="系统图标盒" FontSize="12.5" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Grid.Row="2" Grid.Column="0" HorizontalAlignment="Stretch" Height="46"
+                                                        CornerRadius="10" HorizontalContentAlignment="Left" Padding="12,0"
+                                                        Click="ToggleSearch_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE721;" FontSize="14" />
+                                                        <TextBlock Text="盒内搜索" FontSize="12.5" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" Height="46"
+                                                        CornerRadius="10" HorizontalContentAlignment="Left" Padding="12,0"
+                                                        Click="Peek_Click">
+                                                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE718;" FontSize="14" />
+                                                        <TextBlock Text="临时置顶" FontSize="12.5" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- Sort Card -->
+                                            <Border CornerRadius="10" Padding="12,10"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="盒内项目排序" FontSize="11.5" Opacity="0.68" FontWeight="SemiBold" />
+                                                    <Grid ColumnSpacing="6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0" HorizontalAlignment="Stretch" CornerRadius="7" Padding="0,5" Content="名称" FontSize="12" Tag="1" Click="Sort_Click" />
+                                                        <Button Grid.Column="1" HorizontalAlignment="Stretch" CornerRadius="7" Padding="0,5" Content="类型" FontSize="12" Tag="2" Click="Sort_Click" />
+                                                        <Button Grid.Column="2" HorizontalAlignment="Stretch" CornerRadius="7" Padding="0,5" Content="时间" FontSize="12" Tag="3" Click="Sort_Click" />
+                                                        <Button Grid.Column="3" HorizontalAlignment="Stretch" CornerRadius="7" Padding="0,5" Content="大小" FontSize="12" Tag="4" Click="Sort_Click" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Lock & Delete Card -->
+                                            <Border CornerRadius="10" Padding="12,8"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="锁定位置与大小" FontSize="12.5" />
+                                                            <TextBlock Text="防止误拖或意外缩放" FontSize="10.5" Opacity="0.58" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch x:Name="LockSwitch" Grid.Column="1" MinWidth="44" OnContent="" OffContent="" Toggled="LockSwitch_Toggled" />
+                                                    </Grid>
+                                                    <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                    <Button x:Name="DeleteBoxButton" HorizontalAlignment="Stretch" CornerRadius="8"
+                                                            Background="Transparent" BorderThickness="0" Padding="4,6"
+                                                            Foreground="#FF7B72" Click="DeleteBox_Click">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                            <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                                                            <TextBlock Text="删除当前盒子" FontSize="12.5" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <!-- TAB 1: 外观与视图 -->
+                                        <StackPanel x:Name="PanelLook" Visibility="Collapsed" Spacing="10">
+                                            <!-- View Mode Card -->
+                                            <Border CornerRadius="10" Padding="12,10"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="148" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                        <TextBlock Text="视图布局" FontSize="12.5" FontWeight="SemiBold" />
+                                                        <TextBlock Text="6 种图标与列表样式" FontSize="10.5" Opacity="0.58" />
+                                                    </StackPanel>
+                                                    <ComboBox x:Name="ViewModeCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                                              CornerRadius="8" SelectionChanged="ViewModeCombo_SelectionChanged">
+                                                        <ComboBoxItem Content="中图标（默认）" Tag="0" />
+                                                        <ComboBoxItem Content="大图标" Tag="1" />
+                                                        <ComboBoxItem Content="小图标" Tag="2" />
+                                                        <ComboBoxItem Content="列表" Tag="3" />
+                                                        <ComboBoxItem Content="详细信息" Tag="4" />
+                                                        <ComboBoxItem Content="平铺" Tag="5" />
+                                                    </ComboBox>
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Material Segmented Card -->
+                                            <Border CornerRadius="10" Padding="12,10"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="窗口材质" FontSize="12.5" FontWeight="SemiBold" />
+                                                    <Grid ColumnSpacing="6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button x:Name="MatAcrylicBtn" Grid.Column="0" HorizontalAlignment="Stretch" CornerRadius="8" Padding="0,6" Content="磨砂" FontSize="12" Tag="acrylic" Click="MaterialPill_Click" />
+                                                        <Button x:Name="MatGlassBtn" Grid.Column="1" HorizontalAlignment="Stretch" CornerRadius="8" Padding="0,6" Content="液态玻璃" FontSize="12" Tag="liquidGlass" Click="MaterialPill_Click" />
+                                                        <Button x:Name="MatSolidBtn" Grid.Column="2" HorizontalAlignment="Stretch" CornerRadius="8" Padding="0,6" Content="实色" FontSize="12" Tag="solid" Click="MaterialPill_Click" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Theme Segmented Card -->
+                                            <Border CornerRadius="10" Padding="12,10"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="色彩主题" FontSize="12.5" FontWeight="SemiBold" />
+                                                    <Grid ColumnSpacing="6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button x:Name="ThemeDarkBtn" Grid.Column="0" HorizontalAlignment="Stretch" CornerRadius="8" Padding="0,6" Content="深色" FontSize="12" Tag="dark" Click="ThemePill_Click" />
+                                                        <Button x:Name="ThemeLightBtn" Grid.Column="1" HorizontalAlignment="Stretch" CornerRadius="8" Padding="0,6" Content="浅色" FontSize="12" Tag="light" Click="ThemePill_Click" />
+                                                        <Button x:Name="ThemeSystemBtn" Grid.Column="2" HorizontalAlignment="Stretch" CornerRadius="8" Padding="0,6" Content="跟随系统" FontSize="12" Tag="system" Click="ThemePill_Click" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Blur Slider Card -->
+                                            <Border CornerRadius="10" Padding="12,10"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="4">
+                                                    <Grid>
+                                                        <TextBlock Text="背景模糊通透度" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border HorizontalAlignment="Right" CornerRadius="6" Padding="7,2"
+                                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                                            <TextBlock x:Name="BlurValueText" Text="48" FontSize="11.5" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <Slider x:Name="BlurSlider" Minimum="0" Maximum="96" StepFrequency="1" ValueChanged="BlurSlider_ValueChanged" />
+                                                    <Grid Opacity="0.52">
+                                                        <TextBlock Text="通透" FontSize="10.5" HorizontalAlignment="Left" />
+                                                        <TextBlock Text="浓雾" FontSize="10.5" HorizontalAlignment="Right" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <!-- TAB 2: 行为与规则 -->
+                                        <StackPanel x:Name="PanelBehavior" Visibility="Collapsed" Spacing="10">
+                                            <!-- Grouped Behavior Switches Card -->
+                                            <Border CornerRadius="10" Padding="12,6"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="2">
+                                                    <Grid Padding="0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="多盒边缘自动吸附" FontSize="12.5" />
+                                                            <TextBlock Text="靠近相邻盒子自动对齐 12px 间距" FontSize="10.5" Opacity="0.58" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch x:Name="BoxSnapSwitch" Grid.Column="1" MinWidth="44" OnContent="" OffContent="" Toggled="BoxSnapSwitch_Toggled" />
+                                                    </Grid>
+                                                    <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                    <Grid Padding="0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="相邻盒子联动调整" FontSize="12.5" />
+                                                            <TextBlock Text="拉伸边缘时相邻盒子自动跟随" FontSize="10.5" Opacity="0.58" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch x:Name="ResizeFollowSwitch" Grid.Column="1" MinWidth="44" OnContent="" OffContent="" Toggled="ResizeFollowSwitch_Toggled" />
+                                                    </Grid>
+                                                    <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                    <Grid Padding="0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="闲置自动淡化" FontSize="12.5" />
+                                                            <TextBlock Text="鼠标移出后轻柔融入桌面壁纸" FontSize="10.5" Opacity="0.58" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch x:Name="IdleFadeSwitch" Grid.Column="1" MinWidth="44" OnContent="" OffContent="" Toggled="IdleFadeSwitch_Toggled" />
+                                                    </Grid>
+                                                    <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                    <Grid Padding="0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="点击边缘才展开" FontSize="12.5" />
+                                                            <TextBlock Text="贴边缩入后点击激活条弹出" FontSize="10.5" Opacity="0.58" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch x:Name="EdgeClickSwitch" Grid.Column="1" MinWidth="44" OnContent="" OffContent="" Toggled="EdgeClickSwitch_Toggled" />
+                                                    </Grid>
+                                                    <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                    <Grid Padding="0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                            <TextBlock Text="开机自启动" FontSize="12.5" />
+                                                            <TextBlock Text="随 Windows 登录自动驻留托盘" FontSize="10.5" Opacity="0.58" />
+                                                        </StackPanel>
+                                                        <ToggleSwitch x:Name="AutoStartSwitch" Grid.Column="1" MinWidth="44" OnContent="" OffContent="" Toggled="AutoStartSwitch_Toggled" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Wildcard Rule Card -->
+                                            <Border CornerRadius="10" Padding="12,10"
+                                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                    BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock Text="自定义通配符归类规则" FontSize="12.5" FontWeight="SemiBold" />
+                                                    <Grid ColumnSpacing="6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBox x:Name="RulePatternBox" Grid.Column="0" CornerRadius="8" PlaceholderText="*发票*、*.psd" />
+                                                        <TextBox x:Name="RuleTabBox" Grid.Column="1" CornerRadius="8" PlaceholderText="目标标签名" />
+                                                    </Grid>
+                                                    <Button HorizontalAlignment="Stretch" CornerRadius="8"
+                                                            Style="{StaticResource AccentButtonStyle}"
+                                                            Content="添加规则并重新整理" Click="AddRule_Click" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+                                </ScrollViewer>
+                            </Grid>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+
+                <Button x:Name="CollapseButton"
+                        Content="&#xE70E;"
+                        FontFamily="Segoe Fluent Icons"
+                        ToolTipService.ToolTip="折叠 / 展开"
+                        Width="28" Height="28" Padding="0"
+                        Background="Transparent" BorderThickness="0"
+                        Click="CollapseButton_Click" />
+
+                <Button x:Name="DesktopIconsButton"
+                        Content="&#xE7B3;"
+                        FontFamily="Segoe Fluent Icons"
+                        ToolTipService.ToolTip="隐藏 / 显示桌面图标"
+                        Width="28" Height="28" Padding="0"
+                        Background="Transparent" BorderThickness="0"
+                        Click="DesktopIconsButton_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Scrollable Tab Strip with Sliding Active Pill -->
+        <ScrollViewer x:Name="TabStripHost"
+                      Grid.Row="1"
+                      Visibility="Collapsed"
+                      HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Disabled"
+                      Padding="10,2,10,6">
+            <Grid x:Name="TabStripCanvas">
+                <Border x:Name="TabActivePill"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Stretch"
+                        CornerRadius="8"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                        BorderThickness="1"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        Width="52"
+                        Opacity="0">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="TabActivePillTransform" />
+                    </Border.RenderTransform>
+                </Border>
+                <StackPanel x:Name="TabButtonsPanel" Orientation="Horizontal" Spacing="4" />
+            </Grid>
+        </ScrollViewer>
+
+        <!-- Inline Search Bar (Ctrl+F) -->
+        <Grid x:Name="SearchBar" Grid.Row="2" Visibility="Collapsed" Padding="10,2,10,6" ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SearchTextBox"
+                     Grid.Column="0"
+                     PlaceholderText="搜索盒内文件…"
+                     TextChanged="SearchTextBox_TextChanged" />
+            <Button Grid.Column="1" Content="×" Width="28" Click="ToggleSearch_Click" />
+        </Grid>
+
+        <!-- Details View Column Header -->
+        <Grid x:Name="DetailsHeaderBar" Grid.Row="3" Visibility="Collapsed" Padding="14,2,14,4" ColumnSpacing="8" Opacity="0.65">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="18" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="108" />
+                <ColumnDefinition Width="62" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="1" Text="名称" FontSize="10.5" FontWeight="SemiBold" />
+            <TextBlock Grid.Column="2" Text="修改时间" FontSize="10.5" FontWeight="SemiBold" />
+            <TextBlock Grid.Column="3" Text="大小" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Right" />
+        </Grid>
+
+        <!-- Items Grid -->
+        <GridView x:Name="ItemsGridView"
+                  Grid.Row="4"
+                  Padding="8,4,8,8"
+                  RenderTransformOrigin="0.5,0.4"
+                  SelectionMode="Extended"
+                  ScrollViewer.HorizontalScrollMode="Disabled"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                  DoubleTapped="ItemsGridView_DoubleTapped"
+                  RightTapped="ItemsGridView_RightTapped"
+                  ItemsPanel="{StaticResource MediumIconsPanel}"
+                  ItemTemplate="{StaticResource MediumIconsTemplate}">
+            <GridView.RenderTransform>
+                <CompositeTransform x:Name="ItemsGridTransform" />
+            </GridView.RenderTransform>
+        </GridView>
+    </Grid>
+</Window>

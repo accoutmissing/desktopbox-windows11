@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>DesktopBox.WinUI</RootNamespace>
+    <AssemblyName>DesktopBox.WinUI</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>0.6.0</Version>
+    <ApplicationIcon>..\..\native\DesktopBox.Native\assets\desktopbox.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.6.20250507.1" />
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Copy prebuilt Rust desktopbox_core.dll alongside DesktopBox.WinUI.exe -->
+    <Content Include="Native\desktopbox_core.dll" Condition="Exists('Native\desktopbox_core.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>desktopbox_core.dll</TargetPath>
+    </Content>
+    <Content Include="..\..\native\DesktopBox.Native\assets\desktopbox.ico">
+      <Link>desktopbox.ico</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Target Name="CopyWinUIXbfAndPriToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_WinUIXbfFiles Include="$(OutputPath)**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WinUIXbfFiles)"
+          DestinationFiles="@(_WinUIXbfFiles->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).pri"
+          DestinationFiles="$(PublishDir)$(AssemblyName).pri"
+          Condition="Exists('$(OutputPath)$(AssemblyName).pri')" />
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).pri"
+          DestinationFiles="$(PublishDir)resources.pri"
+          Condition="Exists('$(OutputPath)$(AssemblyName).pri')" />
+  </Target>
+</Project>

@@ -71,6 +71,13 @@ impl BoxConfig {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or(&self.name)
     }
+
+    pub fn portal_root(&self) -> Option<&str> {
+        self.key
+            .as_deref()
+            .and_then(|k| k.strip_prefix("portal:"))
+            .filter(|p| !p.trim().is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -140,6 +147,31 @@ pub struct AppSettings {
     pub enable_live_acrylic_interaction: bool,
     #[serde(default = "default_acrylic_blur_radius")]
     pub acrylic_blur_radius: f32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub theme_mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub edge_click_to_reveal: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub idle_fade_enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub organize_rules: Vec<OrganizeRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked_box_ids: Vec<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizeRule {
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub tab_name: String,
 }
 
 impl Default for AppSettings {
@@ -151,6 +183,12 @@ impl Default for AppSettings {
             enable_resize_follow: true,
             enable_live_acrylic_interaction: false,
             acrylic_blur_radius: default_acrylic_blur_radius(),
+            theme_mode: String::new(),
+            language: String::new(),
+            edge_click_to_reveal: false,
+            idle_fade_enabled: false,
+            organize_rules: Vec::new(),
+            locked_box_ids: Vec::new(),
         }
     }
 }
