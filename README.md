@@ -39,7 +39,7 @@
 ## 🖼️ 界面预览 · Preview
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="DesktopBox 桌面整理效果" width="460">
+  <img src="docs/preview-winui3.png" alt="DesktopBox WinUI 3 桌面整理效果" width="460">
 </p>
 
 ---
