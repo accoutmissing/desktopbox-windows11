@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using DesktopBox.WinUI.Interop;
 using DesktopBox.WinUI.Models;
 using Microsoft.UI;
@@ -7,6 +8,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
@@ -45,7 +47,7 @@ public sealed partial class BoxWindow : Window
     private Storyboard? _tabPillStoryboard;
     private readonly List<Button> _tabButtons = new();
     private double _idleTargetOpacity = 1.0;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _edgeAnimTimer;
+    private EventHandler<object>? _edgeAnimHandler;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _edgeHoverTimer;
     private long _outsideSinceTick;
 
@@ -69,7 +71,7 @@ public sealed partial class BoxWindow : Window
         Closed += (_, _) =>
         {
             _edgeHoverTimer?.Stop();
-            _edgeAnimTimer?.Stop();
+            StopEdgeAnimation();
             _idleFadeStoryboard?.Stop();
             _tabSwitchStoryboard?.Stop();
             _tabPillStoryboard?.Stop();
@@ -598,9 +600,8 @@ public sealed partial class BoxWindow : Window
     {
         _isUserDragging = true;
         _edgeHideDebounce?.Cancel();
-        _edgeAnimTimer?.Stop();
+        StopEdgeAnimation();
         _edgeHoverTimer?.Stop();
-        _isAnimatingEdge = false;
         _isEdgeHidden = false;
         App.CurrentApp.BeginMoveDrag(this);
     }
@@ -679,7 +680,7 @@ public sealed partial class BoxWindow : Window
         if (_edgeHoverTimer is null)
         {
             _edgeHoverTimer = DispatcherQueue.CreateTimer();
-            _edgeHoverTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _edgeHoverTimer.Interval = TimeSpan.FromMilliseconds(40);
             _edgeHoverTimer.Tick += (_, _) => PollDockedCursorState();
         }
         _outsideSinceTick = 0;
@@ -776,31 +777,51 @@ public sealed partial class BoxWindow : Window
             }
         }
 
-        _edgeAnimTimer?.Stop();
+        StopEdgeAnimation();
         _isAnimatingEdge = true;
         _isEdgeHidden = hide;
 
-        var startTime = Environment.TickCount64;
-        const double durationMs = 220.0;
-        var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(16);
-        timer.Tick += (_, _) =>
+        if (hide)
+            UpdateDragRegions();
+
+        long startTs = Stopwatch.GetTimestamp();
+        double freqMs = Stopwatch.Frequency / 1000.0;
+        double durationMs = hide ? 180.0 : 150.0;
+        int lastX = startX;
+        int lastY = startY;
+
+        EventHandler<object>? handler = null;
+        handler = (_, _) =>
         {
-            double p = Math.Clamp((Environment.TickCount64 - startTime) / durationMs, 0.0, 1.0);
+            double elapsedMs = (Stopwatch.GetTimestamp() - startTs) / freqMs;
+            double p = Math.Clamp(elapsedMs / durationMs, 0.0, 1.0);
             double ease = 1.0 - Math.Pow(1.0 - p, 3.0);
             int nx = (int)Math.Round(startX + (endX - startX) * ease);
             int ny = (int)Math.Round(startY + (endY - startY) * ease);
-            Win32DesktopHost.SetWindowPosXY(hwnd, nx, ny);
+            if (nx != lastX || ny != lastY)
+            {
+                lastX = nx;
+                lastY = ny;
+                Win32DesktopHost.SetWindowPosXY(hwnd, nx, ny);
+            }
             if (p >= 1.0)
             {
-                timer.Stop();
-                _isAnimatingEdge = false;
+                StopEdgeAnimation();
                 UpdateDragRegions();
             }
         };
-        _edgeAnimTimer = timer;
-        UpdateDragRegions();
-        timer.Start();
+        _edgeAnimHandler = handler;
+        CompositionTarget.Rendering += handler;
+    }
+
+    private void StopEdgeAnimation()
+    {
+        if (_edgeAnimHandler is not null)
+        {
+            CompositionTarget.Rendering -= _edgeAnimHandler;
+            _edgeAnimHandler = null;
+        }
+        _isAnimatingEdge = false;
     }
 
     private void UpdateIdleFadeState(bool immediate)
